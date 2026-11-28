@@ -82,7 +82,7 @@ test('outer resizing and native minimums include every nested group', () => {
       { type: 'content', layout: { kind: 'split', axis: 'vertical', ratio: 0.5, first: content, second: createPane('chat-2', 'Chat 2') } }
     ], ratio: 0.5
   }
-  assert.deepEqual(regionsMinimum(layout), { width: 618, height: 292 })
+  assert.deepEqual(regionsMinimum(layout), { width: 614, height: 292 })
   const small = resizeRegions(layout, 0, bounds.width - regionGap)
   assert.equal(regionRects(small, bounds).get('explorer')!.width, 412)
   const large = resizeRegions(layout, 1, bounds.width - regionGap)
@@ -96,7 +96,7 @@ test('closing the final group leaves its typed region empty, sized, swappable, a
   const empty = updateRegion(initialRegions, 'explorer', removePane(initialRegions.regions[0].layout!, 'pane-1'))
   assert.equal(empty.regions.length, 2)
   assert.equal(empty.regions[0].layout, null)
-  assert.deepEqual(regionsMinimum(empty), { width: 406, height: 140 })
+  assert.deepEqual(regionsMinimum(empty), { width: 402, height: 140 })
   assert.equal(swapRegions(empty).regions[1].type, 'explorer')
   const filled = updateRegion(empty, 'explorer', createPane('new-agent', 'New Agent', 'explorer'))
   assert.equal(findPane(filled.regions[0].layout!, 'new-agent')!.tabs[0].type, 'agent')

@@ -3,7 +3,7 @@ import type { Agent, Conversation } from '../../../../../shared/agent'
 import type { ConversationLocation, Project, Section } from '../../../../../shared/organization'
 import { isWorkspaceMarkdown } from '../../../../../shared/workspace-markdown'
 import { useSavedResource } from '../../../app/useSavedResource'
-import Chevron from '../../icons/Chevron'
+import ExplorerIcon from '../../icons/ExplorerIcon'
 import TreeActionIcon from '../../icons/TreeActionIcon'
 import type { DraftChatDestination, NewChatLocation } from '../layout/tabs'
 import { defaultTreeSort, sortTreeEntries } from './tree-sort'
@@ -87,6 +87,8 @@ export default function AgentExplorer({ agent, revision, onOpenFile, onOpenChat,
   function chatRow(chat: Conversation, path: string[]) {
     return (
       <button key={chat.id} type="button" className="tree-entry" title={chat.title} onClick={() => onOpenChat(chat, path)}>
+        <ExplorerIcon name="chat" />
+
         <span>{chat.title}</span>
       </button>
     )
@@ -102,6 +104,8 @@ export default function AgentExplorer({ agent, revision, onOpenFile, onOpenChat,
     return (
       <button key={draft.id} type="button" className="tree-entry" title={draft.title}
         onClick={() => onOpenDraft({ ...destination, draftId: draft.id })}>
+        <ExplorerIcon name="chat" />
+
         <span>Draft · {draft.title}</span>
       </button>
     )
@@ -131,77 +135,89 @@ export default function AgentExplorer({ agent, revision, onOpenFile, onOpenChat,
 
   return (
     <div className="agent-explorer">
-      <div className="agent-explorer-actions">
-        {general && (
-          <button type="button" className="new-chat-button quiet-button" aria-label="New chat" title="New chat in General" onClick={() => onNewChat(chatLocation(general))}>
-            <span aria-hidden="true">+</span>New chat
+      <div className="agent-tree-children agent-tree-root">
+        <div className="agent-explorer-actions">
+          {general && (
+            <button type="button" className="tree-entry" title="New chat in General" onClick={() => onNewChat(chatLocation(general))}>
+              <ExplorerIcon name="newChat" />
+
+              <span>New chat</span>
+            </button>
+          )}
+
+          <button type="button" className="tree-entry" onClick={onNewSection}>
+            <ExplorerIcon name="newSection" />
+
+            <span>New section</span>
           </button>
-        )}
+        </div>
 
-        <button type="button" className="quiet-button" onClick={onNewSection}>
-          New section
-        </button>
+        <WorkspaceFileTree agentId={agentId} revision={revision + fileRevision} path="/" onOpen={onOpenFile} />
+
+        {unavailableDrafts.map(draft => draftRow(draft, {
+          agentId, location: draft.location, path: [agent.name, 'Unavailable location']
+        }))}
+
+        {!sections.length && <p className="tree-empty">No saved sections.</p>}
+
+        {sort(sections).map(section => {
+          const children = sort([
+            ...chats.filter(chat => chat.sectionId === section.id && chat.projectId === null),
+            ...projects.filter(project => project.sectionId === section.id)
+          ])
+
+          const sectionDrafts = draftsAt(section)
+          return (
+            <details key={section.id} open>
+              <summary>
+                <ExplorerIcon name="section" />
+
+                <span>{section.name}</span>
+
+                {section.kind !== 'general' && newChatAction(section)}
+              </summary>
+
+              <div className="agent-tree-children">
+                {section.kind === 'custom' && (
+                  <button type="button" className="tree-entry" aria-label={`New project in ${section.name}`} onClick={() => onNewProject(section)}>
+                    <TreeActionIcon plus />
+                    <span>New project</span>
+                  </button>
+                )}
+
+                {sectionDrafts.map(draft => draftRow(draft, chatLocation(section)))}
+
+                {!children.length && !sectionDrafts.length && <p className="tree-empty">No saved chats.</p>}
+
+                {children.map(child => {
+                  if ('title' in child) return chatRow(child, [agent.name, section.name])
+                  const projectChats = sort(chats.filter(chat => chat.projectId === child.id))
+                  const projectDrafts = draftsAt(section, child)
+                  return (
+                    <details key={child.id}>
+                      <summary>
+                        <ExplorerIcon name="folder" />
+
+                        <span>{child.name}</span>
+
+                        {newChatAction(section, child)}
+                      </summary>
+
+                      <div className="agent-tree-children">
+                        {projectDrafts.map(draft => draftRow(draft, chatLocation(section, child)))}
+
+                        {!projectChats.length && !projectDrafts.length && <p className="tree-empty">No saved chats.</p>}
+
+                        {projectChats.map(chat => chatRow(chat, [agent.name, section.name, child.name]))}
+                      </div>
+                    </details>
+                  )
+                })}
+              </div>
+            </details>
+          )
+        })}
       </div>
-
-      <WorkspaceFileTree agentId={agentId} revision={revision + fileRevision} path="/" onOpen={onOpenFile} />
-
-      {unavailableDrafts.map(draft => draftRow(draft, {
-        agentId, location: draft.location, path: [agent.name, 'Unavailable location']
-      }))}
-
-      {!sections.length && <p className="tree-empty">No saved sections.</p>}
-
-      {sort(sections).map(section => {
-        const children = sort([
-          ...chats.filter(chat => chat.sectionId === section.id && chat.projectId === null),
-          ...projects.filter(project => project.sectionId === section.id)
-        ])
-
-        const sectionDrafts = draftsAt(section)
-        return (
-          <details key={section.id} open>
-            <summary>
-              {section.name}
-              {section.kind !== 'general' && newChatAction(section)}
-            </summary>
-
-            <div className="agent-tree-children">
-              {section.kind === 'custom' && (
-                <button type="button" className="tree-entry" aria-label={`New project in ${section.name}`} onClick={() => onNewProject(section)}>
-                  <TreeActionIcon plus />
-                  <span>New project</span>
-                </button>
-              )}
-
-              {sectionDrafts.map(draft => draftRow(draft, chatLocation(section)))}
-
-              {!children.length && !sectionDrafts.length && <p className="tree-empty">No saved chats.</p>}
-
-              {children.map(child => {
-                if ('title' in child) return chatRow(child, [agent.name, section.name])
-                const projectChats = sort(chats.filter(chat => chat.projectId === child.id))
-                const projectDrafts = draftsAt(section, child)
-                return (
-                  <details key={child.id}>
-                    <summary>
-                      {child.name}
-                      {newChatAction(section, child)}
-                    </summary>
-
-                    <div className="agent-tree-children">
-                      {projectDrafts.map(draft => draftRow(draft, chatLocation(section, child)))}
-
-                      {!projectChats.length && !projectDrafts.length && <p className="tree-empty">No saved chats.</p>}
-
-                      {projectChats.map(chat => chatRow(chat, [agent.name, section.name, child.name]))}
-                    </div>
-                  </details>
-                )
-              })}
-            </div>
-          </details>
-        )
-      })}
     </div>
   )
 }
@@ -225,7 +241,7 @@ function WorkspaceFileTree({ agentId, path, revision, onOpen }: WorkspaceFileTre
   if (root) entries.sort((first, second) => Number(first.directory) - Number(second.directory))
 
   return (
-    <div className={root ? 'agent-markdown-files' : 'organization-children'}>
+    <>
       {!result && <p className="tree-empty" role="status">Loading files…</p>}
 
       {result?.ok === false && (
@@ -245,12 +261,13 @@ function WorkspaceFileTree({ agentId, path, revision, onOpen }: WorkspaceFileTre
         return (
           <button key={entry.path} type="button" className="tree-entry tree-file"
             title={root ? entry.path.slice(1) : entry.path} onClick={() => onOpen(entry.path)}>
-            <span className="tree-file-icon" aria-hidden="true">▤</span>
+            <ExplorerIcon name="file" />
+
             <span>{entry.path.split('/').at(-1)}</span>
           </button>
         )
       })}
-    </div>
+    </>
   )
 }
 
@@ -262,12 +279,17 @@ function WorkspaceFileFolder(props: WorkspaceFileTreeProps) {
     <div className="notes-tree">
       <div className="tree-row">
         <button type="button" className="tree-entry" aria-expanded={open} onClick={() => setOpen(current => !current)}>
-          <span className="tree-chevron" aria-hidden="true"><Chevron expanded={open} /></span>
+          <ExplorerIcon name="folder" />
+
           <span>{name}/</span>
         </button>
       </div>
 
-      {open && <WorkspaceFileTree {...props} />}
+      {open && (
+        <div className="agent-tree-children">
+          <WorkspaceFileTree {...props} />
+        </div>
+      )}
     </div>
   )
 }

@@ -16,20 +16,3 @@
   /* Leave room for the native close, minimize, and fullscreen controls. */
   padding-left: 92px;
 }
-
-.new-chat-button {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  margin-bottom: 24px;
-  padding: 10px 12px;
-  text-align: left;
-}
-
-.new-chat-button > span {
-  color: var(--text-secondary);
-  font-size: 18px;
-  line-height: 1;
-}
-.organization-children { margin: 4px 0 0 8px; padding-left: 8px; border-left: 1px solid var(--border-strong); }

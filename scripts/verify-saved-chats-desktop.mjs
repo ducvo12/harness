@@ -701,7 +701,7 @@ try {
     assert.equal(await tabCount(), 0)
     assert.equal(await evaluate('document.querySelector("[data-region]").dataset.region'), 'explorer')
     await click('Archive')
-    await wait(() => evaluate('Boolean(document.querySelector(".agent-explorer .new-chat-button"))'), 'Archive is ready after resetting layout')
+    await wait(() => evaluate(`Boolean(document.querySelector('.agent-explorer button[title="New chat in General"]'))`), 'Archive is ready after resetting layout')
     await click('New chat')
     await fill(composer, 'Save despite no agent', 'textarea')
     await click('Send message')

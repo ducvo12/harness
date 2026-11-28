@@ -11,7 +11,7 @@ export interface RegionLayout {
   ratio: number
 }
 
-export const regionGap = 6
+export const regionGap = 2
 
 export const initialRegions: RegionLayout = {
   regions: [

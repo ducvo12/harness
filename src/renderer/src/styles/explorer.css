@@ -1,21 +1,21 @@
 /* The viewport reaches the sidebar edge; the inner entries own the action-button clearance. */
 .tree-row { display: flex; align-items: center; gap: 1px; min-width: 0; }
-.tree-entry { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; border: 0; padding: 6px 5px; background: transparent; color: var(--text-secondary); font-size: 12px; text-align: left; border-radius: 4px; }
+.tree-entry { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; border: 0; padding: 6px 5px; background: transparent; color: var(--text); font-size: 12px; text-align: left; border-radius: 4px; }
 .tree-row > .tree-entry { flex: 1; width: auto; }
-.tree-entry > span:not(.tree-chevron):not(.tree-file-icon) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-entry > span,
+.agent-explorer summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree-entry.selected { background: var(--surface-hover); color: var(--text-strong); }
 .tree-entry:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-strong); }
-.tree-file-icon, .tree-chevron { display: inline-block; flex: 0 0 13px; width: 13px; color: var(--text-muted); text-align: center; }
-.tree-entry > .tree-chevron { display: inline-flex; align-items: center; justify-content: center; height: 14px; line-height: 1; }
-.chevron-icon { display: block; flex-shrink: 0; }
+.tree-icon { flex-shrink: 0; color: var(--text-muted); }
+.tree-icon-open,
+:is(details[open] > summary, button[aria-expanded="true"]) > .tree-icon > .tree-icon-closed { display: none; }
+:is(details[open] > summary, button[aria-expanded="true"]) > .tree-icon > .tree-icon-open { display: inline; }
 .tree-action { flex: 0 0 22px; display: grid; place-items: center; width: 22px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); font-size: 15px; }
 .tree-action:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-strong); }
 .tree-row { border-radius: 5px; }
 .tree-row:hover,
 .tree-row:focus-within,
 .tree-row:has(> .tree-entry.selected) { background: var(--surface-hover); }
-/* The row owns its highlight; labels and action buttons share that surface. */
-.tree-row > .tree-chevron { flex-basis: 13px; width: 13px; font-size: 14px; }
 .tree-empty { padding: 6px 5px; color: var(--text-faint); font-size: 11px; line-height: 1.6; }
 .tree-dialog { width: 440px; max-width: 100%; max-height: 85vh; overflow: auto; padding: 24px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); box-shadow: 0 20px 80px #0008; }
 .tree-dialog h2 { margin: 0 0 20px; font-size: 18px; font-weight: 500; }

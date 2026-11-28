@@ -87,6 +87,7 @@ export default function Pane({
         className={`pane${floating ? " pane-floating" : ""}${hasRegionHandle && !floating ? " has-region-handle" : ""}`}
         aria-label={pane.title}
         data-pane-type={pane.paneType}
+        data-active-tab-type={active.type}
         data-pane-id={pane.id}
         style={{ ...floating, "--vt": `pane-${pane.id}` } as CSSProperties}
       >

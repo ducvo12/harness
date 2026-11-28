@@ -66,6 +66,7 @@
 }
 
 .pane {
+  --pane-surface: var(--surface);
   --pane-titlebar-height: 30px;
   position: relative;
   flex: 1;
@@ -76,8 +77,17 @@
   overflow: hidden;
   border: 0 solid transparent;
   border-radius: 0;
-  background: var(--surface);
+  background: var(--pane-surface);
   box-shadow: none;
+}
+
+.pane[data-pane-type="explorer"],
+.pane[data-active-tab-type="chat"] {
+  --pane-surface: var(--surface-workspace-pane);
+}
+
+.pane[data-active-tab-type="file"] {
+  --pane-surface: var(--surface-canvas);
 }
 
 .pane-titlebar {
@@ -87,7 +97,7 @@
   height: var(--pane-titlebar-height);
   padding: 0 6px 0 0;
   gap: 4px;
-  background: var(--surface-inset);
+  background: var(--surface-raised);
 }
 
 .pane.has-region-handle .pane-titlebar {
@@ -98,7 +108,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  background: var(--surface);
+  background: var(--pane-surface);
 }
 
 .pane-layout,
@@ -121,10 +131,9 @@
 }
 
 .pane-layout.is-framed {
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   overflow: hidden;
-  box-shadow: var(--shadow-pane);
 }
 
 .pane-layout.is-separating .pane,
@@ -306,11 +315,11 @@
 .region-layout > .pane-divider::before {
   content: '';
   position: absolute;
-  inset: 0 -2px;
+  inset: 0 -4px;
 }
 
 .pane-split > .pane-divider {
-  background: var(--border);
+  background: var(--border-subtle);
   transition: background var(--duration-normal) var(--ease-soft);
 }
 
@@ -428,7 +437,7 @@
 }
 
 .pane-tab.is-active {
-  background: var(--surface);
+  background: var(--pane-surface);
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   color: var(--text-strong);
 }
@@ -452,12 +461,12 @@
 
 .pane-tab.is-active::before {
   left: calc(-1 * var(--radius-sm));
-  background: radial-gradient(circle farthest-side at 0 0, transparent 92%, var(--surface) 100%);
+  background: radial-gradient(circle farthest-side at 0 0, transparent 92%, var(--pane-surface) 100%);
 }
 
 .pane-tab.is-active::after {
   right: calc(-1 * var(--radius-sm));
-  background: radial-gradient(circle farthest-side at 100% 0, transparent 92%, var(--surface) 100%);
+  background: radial-gradient(circle farthest-side at 100% 0, transparent 92%, var(--pane-surface) 100%);
 }
 
 .pane-tab [role='tab'] {

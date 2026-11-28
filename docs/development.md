@@ -132,7 +132,7 @@ trigger it, so the code is easier to find from the interface.
   and use the same editing workflow.
 - `components/controls/DropdownMenu.tsx` is shared by Settings and the chat
   composer. Its name describes the UI, and editable mode also accepts typed
-  values. `components/icons/` holds the Chevron and TreeActionIcon SVG
+  values. `components/icons/` holds the ExplorerIcon and TreeActionIcon SVG
   components. The unused `TreeMenu` popup and its dedicated CSS were removed.
 
 ## Readability conventions
