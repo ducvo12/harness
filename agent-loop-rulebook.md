@@ -24,7 +24,9 @@ Pass these flags exactly to `superset agents create`. **Always pass `--effort`**
 ## Setup
 
 1. Check the CLI: `superset auth whoami --json`.
-2. Create one workspace/branch for this task with `superset workspaces create`. Record its workspace ID.
+2. Create one **local** workspace for this task, branched from the user's base branch (the user names it, e.g. `orchestrator`):
+   `superset workspaces create --local --project <project-id> --branch <task-branch> --base-branch <base-branch> --name <task-id> --json`
+   Get the project ID from `superset workspaces list --local --json`. Never create a cloud workspace. Record the workspace ID, and pass `--local` to every `agents` and `terminals` command.
 3. Start at the **Default** tier, round 1.
 
 ## The loop
