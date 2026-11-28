@@ -16,34 +16,16 @@ export interface RunSnapshot {
   conversationId: string
   phase: RunPhase
   model: string
-  connectionId?: string
-  effort?: string
   createdAt: number
   startedAt: number | null
   endedAt: number | null
   messageIds: string[]
-  context?: import('./context').ContextStatus
   queue?: { reason: string; position?: number }
   error?: string
-  repository?: { projectId: string; name: string; files: number; added: number; removed: number; state: 'active' | 'settled' | 'attention'; error?: string; commandVersion?: number }
-  question?: UserQuestion
-  projectEntry?: { projectId: string; name: string }
-}
-
-export interface RecoveryNotice {
-  agentDeletions?: import('./agent').AgentDeletionIssue[]
-  active: number
-  pending: number
-  repositories?: number
-  previews?: number
 }
 
 export type RunIntent = 'message' | 'continue' | 'pending' | 'accepted'
 
 export function isLiveRun(run: RunSnapshot) {
   return !['complete', 'stopped', 'error', 'interrupted', 'not_started'].includes(run.phase)
-}
-
-export function locksChat(run: RunSnapshot) {
-  return isLiveRun(run) && run.startedAt !== null
 }

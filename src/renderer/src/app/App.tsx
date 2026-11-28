@@ -34,13 +34,9 @@ import ExplorerTab, {
 } from "../components/workspace/explorer/ExplorerTab";
 import WorkspaceCreationDialog from "../components/workspace/WorkspaceCreationDialog";
 import type { ReadingPosition } from "../components/workspace/content/chat/transcript/Transcript";
-import Settings from "../components/settings/Settings";
 import type { FileDraft } from "../components/workspace/content/markdown/MarkdownView";
 import { TabBodyContext } from "../components/workspace/region/pane/TabBody";
-import {
-  ChatContext,
-  ConnectionsContext,
-} from "../components/workspace/content/chat/ChatContext";
+import { ChatContext } from "../components/workspace/content/chat/ChatContext";
 import {
   openDraftChat,
   openSavedChat,
@@ -48,7 +44,6 @@ import {
   updateChatTab,
 } from "./saved-chat-layout";
 import { useChatDrafts } from "./useChatDrafts";
-import { useConnections } from "./useConnections";
 import { useSavedResource } from "./useSavedResource";
 import { chatKey, useWorkspaceChats } from "./useWorkspaceChats";
 import {
@@ -118,16 +113,12 @@ export default function WorkspaceApp() {
     new Map<string, number>(),
   );
   const [creation, setCreation] = useState<Creation>();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const settings = useRef<HTMLDialogElement>(null);
   const chatSession = useWorkspaceChats();
   const {
     result: agents,
     retry: retryAgents,
     update: updateAgents,
   } = useSavedResource(loadAgents, "Could not load your agents.");
-  const connectionState = useConnections();
-  const { connections } = connectionState;
   const { layout, nextPane, focus } = state;
   const panes = workspacePanes(layout);
   const tabSelection = JSON.stringify(
@@ -163,10 +154,6 @@ export default function WorkspaceApp() {
     const target = input && !input.disabled ? input : tab;
     target.focus({ preventScroll: true });
   }, [focus]);
-
-  useLayoutEffect(() => {
-    if (settingsOpen) settings.current?.showModal();
-  }, [settingsOpen]);
 
   useLayoutEffect(() => {
     chatDrafts.checkpoint();
@@ -468,11 +455,6 @@ export default function WorkspaceApp() {
     showSavedChat,
     positions,
   };
-  const connectionsState = {
-    ...connectionState,
-    openSettings: () => setSettingsOpen(true),
-  };
-
   return (
     <div
       className="app workspace-app"
@@ -489,33 +471,31 @@ export default function WorkspaceApp() {
       }}
     >
       {/* Header */}
-      <Header onOpenSettings={() => setSettingsOpen(true)} />
+      <Header />
 
       {/* Errors */}
       {windowError && <p role="alert">{windowError}</p>}
       {chatDrafts.error && <p role="alert">{chatDrafts.error}</p>}
 
       {/* Workspace */}
-      <ConnectionsContext value={connectionsState}>
-        <ChatContext value={chatState}>
-          <TabBodyContext value={tabBodyState}>
-            <Workspace
-              layout={layout}
-              renderEmptyRegion={(type) =>
-                type === "explorer" ? (
-                  <ExplorerTab {...explorerProps} />
-                ) : (
-                  <p>Open a file or chat from Explorer.</p>
-                )
-              }
-              tabCloseReason={fileCloseReason}
-              onLayoutChange={changeLayout}
-              onBoundsChange={setBounds}
-              newPane={nextGroup(state)}
-            />
-          </TabBodyContext>
-        </ChatContext>
-      </ConnectionsContext>
+      <ChatContext value={chatState}>
+        <TabBodyContext value={tabBodyState}>
+          <Workspace
+            layout={layout}
+            renderEmptyRegion={(type) =>
+              type === "explorer" ? (
+                <ExplorerTab {...explorerProps} />
+              ) : (
+                <p>Open a file or chat from Explorer.</p>
+              )
+            }
+            tabCloseReason={fileCloseReason}
+            onLayoutChange={changeLayout}
+            onBoundsChange={setBounds}
+            newPane={nextGroup(state)}
+          />
+        </TabBodyContext>
+      </ChatContext>
 
       {/* Creation menu */}
       {creation && (
@@ -527,41 +507,6 @@ export default function WorkspaceApp() {
           onCreate={(name, mode) => createEntry(creation, name, mode)}
           onClose={() => setCreation(undefined)}
         />
-      )}
-
-      {/* Settings menu */}
-      {settingsOpen && (
-        <dialog
-          className="workspace-connections"
-          aria-label="Connections"
-          ref={settings}
-          onClose={() => setSettingsOpen(false)}
-        >
-          <button
-            type="button"
-            className="quiet-button"
-            onClick={() => settings.current?.close()}
-          >
-            Close settings
-          </button>
-
-          {connections?.ok ? (
-            <Settings
-              connections={connections.value}
-              onChange={connectionState.setEdited}
-            />
-          ) : connections ? (
-            <div>
-              <p role="alert">{connections.error}</p>
-
-              <button type="button" onClick={() => connectionState.retry()}>
-                Retry
-              </button>
-            </div>
-          ) : (
-            <p>Loading connections…</p>
-          )}
-        </dialog>
       )}
     </div>
   );

@@ -217,12 +217,7 @@ export class OrganizationStore {
     const problem = chatMoveProblem(chat, location, this.snapshot(agentId))
     if (problem) throw new Error(problem)
     if (chat.sectionId === location.sectionId && chat.projectId === location.projectId) return
-    this.db.transaction(() => {
-      this.db.prepare("UPDATE conversations SET sectionId = ?, projectId = ?, engine = '' WHERE id = ?")
-        .run(location.sectionId, location.projectId, id)
-      // Reconstruct context in the destination. Preserve messages and old graph
-      // ownership, but never reuse a source location's native continuation.
-      this.db.prepare('DELETE FROM harness_state WHERE conversationId = ?').run(id)
-    })()
+    this.db.prepare('UPDATE conversations SET sectionId = ?, projectId = ? WHERE id = ?')
+      .run(location.sectionId, location.projectId, id)
   }
 }

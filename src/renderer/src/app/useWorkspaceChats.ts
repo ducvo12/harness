@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MessageImage } from '../../../shared/message-images'
 import type { AgentMessage, ConversationDetail } from '../../../shared/agent'
-import { bridgeError, type Result, type SavedConnection } from '../../../shared/chat'
+import { bridgeError, type Result } from '../../../shared/chat'
 import type { ConversationLocation } from '../../../shared/organization'
-import type { ApprovalRequest } from '../../../shared/harness'
 import { isLiveRun, type RunIntent, type RunSnapshot } from '../../../shared/run'
 import { applyStreamDelta } from './conversation-stream'
 
@@ -13,9 +12,6 @@ export interface ChatIdentity {
 }
 
 export interface RunRequest {
-  connection: SavedConnection | undefined
-  model: string
-  effort: string
   text: string
   intent: RunIntent
 }
@@ -25,14 +21,13 @@ interface MessageSubmission {
   messageId?: string
   location?: ConversationLocation
   started: (id: string) => void
-  accepted: (chat: ConversationDetail) => void
+  accepted: (chat: ConversationDetail, messageId: string) => void
 }
 
 export interface WorkspaceChatState {
   result?: Result<ConversationDetail>
   messages?: AgentMessage[]
   run?: RunSnapshot
-  approval?: ApprovalRequest | null
   submitting?: boolean
   error?: string
 }
@@ -76,7 +71,6 @@ export function useWorkspaceChats() {
   }
 
   useEffect(() => {
-    let mounted = true
     const off = window.granite.onDelta(delta => {
       if (delta.run) runRecords.current.set(delta.run.id, delta.run)
       const owner = runRecords.current.get(delta.requestId)
@@ -93,33 +87,15 @@ export function useWorkspaceChats() {
         const run = publishedRun ?? chat.run
         const existing = chat.messages ?? (chat.result?.ok ? chat.result.value.messages : [])
         let messages = delta.messages ?? chat.messages
-        if (!delta.messages && (delta.text || delta.tool || delta.contextUsage)) {
+        if (!delta.messages && (delta.text || delta.tool)) {
           messages = applyStreamDelta(existing, delta)
         }
 
-        let approval: ApprovalRequest | null = null
-        if (run?.phase === 'approval') {
-          approval = delta.requestId === run.id && delta.approval !== undefined
-            ? delta.approval
-            : chat.run?.id === run.id ? chat.approval ?? null : null
-        }
-        return new Map(current).set(key, { ...chat, run, messages, approval })
+        const error = delta.run?.error === chat.error ? '' : chat.error
+        return new Map(current).set(key, { ...chat, run, messages, error })
       })
     })
-
-    void window.granite.runs.list().then(result => {
-      if (!mounted || !result.ok) return
-      // Deltas can arrive while the initial snapshot is in transit.
-      runRecords.current = new Map([...result.value.map(run => [run.id, run] as const), ...runRecords.current])
-      const records = [...runRecords.current.values()]
-      setChats(current => new Map([...current].map(([key, chat]) => [key, { ...chat, run: currentRun(records, key) }])))
-    }, () => {
-      // Live deltas still populate run controls if history is unavailable.
-    })
-    return () => {
-      mounted = false
-      off()
-    }
+    return off
   }, [])
 
   function load(identity: ChatIdentity, refresh = false) {
@@ -169,28 +145,8 @@ export function useWorkspaceChats() {
     })
   }
 
-  async function reconcileInterruptedRun(identity: ChatIdentity, requestId: string) {
-    const previous = runRecords.current.get(requestId)
-    if (!previous || !isLiveRun(previous)) return
-
-    // An IPC failure can bypass the final delta. The next worker request recovers saved work.
-    const [runs, result] = await Promise.all([
-      window.granite.runs.list(),
-      window.granite.conversations.get(identity.agentId, identity.id)
-    ])
-    const recovered = runs.ok ? runs.value.find(run => run.id === requestId) : undefined
-    if (!recovered || isLiveRun(recovered) || runRecords.current.get(requestId) !== previous) return
-
-    runRecords.current.set(requestId, recovered)
-    const key = chatKey(identity)
-    const run = currentRun(runRecords.current.values(), key)
-    update(key, chat => run?.id === requestId && result.ok
-      ? { ...chat, run, result, messages: undefined, approval: null }
-      : { ...chat, run })
-  }
-
   async function submit(identity: ChatIdentity, request: RunRequest, message?: MessageSubmission) {
-    const { connection, model, effort, text, intent } = request
+    const { text, intent } = request
     const key = chatKey(identity)
     if (submissions.current.has(key)) return
     const requestId = crypto.randomUUID()
@@ -207,27 +163,12 @@ export function useWorkspaceChats() {
           return
         }
         rememberAccepted(accepted.value, messageId)
-        message.accepted(accepted.value)
+        message.accepted(accepted.value, messageId)
       }
 
-      if (!connection) {
-        setError(key, 'Connect an available model to run pending messages.')
-        return
-      }
-
-      const result = await window.granite.stream(requestId, identity.agentId, identity.id, connection.id, text,
-        connection.provider === 'chatgpt' ? model : undefined, effort, message ? 'accepted' : intent, messageId)
-      if (result.ok) return
-      setError(key, result.error)
-      await reconcileInterruptedRun(identity, requestId).catch(() => {
-        // Keep the original submission error when the worker is still unavailable.
-      })
-      if (result.code === 'model_access') {
-        const catalog = await window.granite.connections.models(connection.id)
-        if (catalog.ok) window.dispatchEvent(new CustomEvent('granite:models-refreshed', {
-          detail: { connectionId: connection.id, models: catalog.value }
-        }))
-      }
+      const result = await window.granite.stream(requestId, identity.agentId, identity.id, undefined, text,
+        undefined, undefined, message ? 'accepted' : intent, messageId)
+      if (!result.ok && runRecords.current.get(requestId)?.error !== result.error) setError(key, result.error)
     } catch {
       setError(key, bridgeError)
     } finally {

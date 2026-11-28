@@ -8,16 +8,15 @@ const snapshot = (): AgentMessage[] => [
   { id: 'run', role: 'assistant', content: '', status: 'running', tools: [] }
 ]
 
-test('streamed text, tools and context usage accumulate on the running reply', () => {
+test('streamed text and tools accumulate on the running reply', () => {
   const original = snapshot()
   let messages = applyStreamDelta(original, { requestId: 'run', text: 'First' })
   messages = applyStreamDelta(messages, { requestId: 'run', text: ' second' })
   messages = applyStreamDelta(messages, { requestId: 'run', text: '', tool: { id: 'tool', name: 'read', input: '{}', status: 'running' } })
-  messages = applyStreamDelta(messages, { requestId: 'run', text: '', tool: { id: 'tool', name: 'read', input: '{}', output: 'result', status: 'complete' }, contextUsage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } })
+  messages = applyStreamDelta(messages, { requestId: 'run', text: '', tool: { id: 'tool', name: 'read', input: '{}', output: 'result', status: 'complete' } })
   assert.equal(messages[1].content, 'First second')
   assert.equal(messages[1].tools?.length, 1)
   assert.equal(messages[1].tools?.[0].output, 'result')
-  assert.equal(messages[1].contextUsage?.totalTokens, 15)
   assert.equal(messages[0], original[0])
   assert.equal(original[1].content, '', 'snapshots already shown by React remain immutable')
 })

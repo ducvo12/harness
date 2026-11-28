@@ -139,7 +139,7 @@
   display: none;
 }
 
-.workspace-activity-panel :is(.activity-line-totals, .activity-count) {
+.workspace-activity-panel .activity-count {
   font-family: var(--font-mono);
 }
 
@@ -167,22 +167,6 @@
     max-height: 100%;
     box-shadow: none;
   }
-}
-
-.workspace-connections {
-  width: min(48rem, calc(100% - 2rem));
-  max-height: calc(100% - 2rem);
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-pane);
-  background: var(--surface);
-  color: var(--text);
-}
-
-.workspace-connections::backdrop {
-  background: color-mix(in srgb, var(--overlay) 75%, transparent);
-  backdrop-filter: blur(2px);
 }
 
 .workspace-creation {

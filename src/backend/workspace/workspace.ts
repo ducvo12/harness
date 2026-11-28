@@ -1,8 +1,8 @@
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, open, readdir, writeFile, lstat } from 'node:fs/promises'
+import { extname, join, relative, sep } from 'node:path'
 import type { Agent, WorkspaceEntry } from '../../shared/agent.ts'
 import { AgentFilesystem } from './filesystem.ts'
-import { lstatSync, mkdirSync, writeFileSync } from 'node:fs'
+import { constants, lstatSync, mkdirSync, writeFileSync } from 'node:fs'
 import type { AgentOrganization } from '../../shared/organization.ts'
 
 export async function createWorkspace(directory: string, agent: Agent, identity = '') {
@@ -71,32 +71,52 @@ export async function workspaceEntries(
   backend: AgentFilesystem,
   path = '/'
 ): Promise<WorkspaceEntry[]> {
-  const result = await backend.ls(path)
+  await backend.check(path)
+  const folder = join(backend.root, path)
+  const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
+  const files: WorkspaceEntry[] = []
 
-  if (result.error) {
-    throw new Error(result.error)
+  for (const entry of entries) {
+    if (!entry.isFile() && !entry.isDirectory()) continue
+    const relativePath = relative(backend.root, join(folder, entry.name)).split(sep).join('/')
+    const directory = entry.isDirectory()
+    const virtualPath = `/${relativePath}${directory ? '/' : ''}`
+
+    try {
+      await backend.check(virtualPath)
+      files.push({ path: virtualPath, directory })
+    } catch {
+      // Hide entries that cannot be accessed through this workspace.
+    }
   }
 
-  return (result.files ?? [])
-    .slice(0, 500)
-    .map(file => ({ path: file.path, directory: file.is_dir ?? false }))
+  return files.sort((a, b) => a.path.localeCompare(b.path)).slice(0, 500)
     .sort((a, b) => Number(b.directory) - Number(a.directory) || a.path.localeCompare(b.path))
 }
 
+// These formats were classified as binary by the previous workspace reader.
+const binaryExtensions = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.heif',
+  '.mp3', '.wav', '.aiff', '.aac', '.ogg', '.flac',
+  '.mp4', '.webm', '.mpeg', '.mov', '.avi', '.flv', '.mpg', '.wmv', '.3gpp',
+  '.pdf', '.ppt', '.pptx'
+])
+
 export async function workspaceText(backend: AgentFilesystem, path: string) {
-  const result = await backend.readRaw(path)
-
-  if (result.error || !result.data) {
-    throw new Error(result.error ?? 'File not found.')
-  }
-
-  if (typeof result.data.content !== 'string') {
+  await backend.check(path)
+  const target = join(backend.root, path)
+  if (!(await lstat(target)).isFile()) throw new Error(`File '${path}' not found`)
+  if (binaryExtensions.has(extname(path).toLowerCase())) {
     throw new Error('The workspace viewer supports text files only.')
   }
 
-  if (result.data.content.length > 100_000) {
-    throw new Error('This file is too large for the workspace viewer.')
+  const file = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+  try {
+    if ((await file.stat()).size > 1_000_000) throw new Error('This file exceeds the 1 MB workspace viewer limit.')
+    const content = await file.readFile('utf8')
+    if (content.length > 100_000) throw new Error('This file is too large for the workspace viewer.')
+    return content
+  } finally {
+    await file.close()
   }
-
-  return result.data.content
 }

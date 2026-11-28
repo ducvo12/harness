@@ -78,9 +78,8 @@ test('legacy duplicates reopen unchanged and can be resolved without losing thei
     const website = await runtime.createProject(owner.id, first.id, 'Website')
     const duplicate = await runtime.createProject(owner.id, first.id, 'Another website')
     const chat = await runtime.createConversation(owner.id, { sectionId: first.id, projectId: duplicate.id })
-    const turn = runtime.store.begin(owner.id, chat.id, 'Keep my history', 'test')
-    turn.message.content = 'Saved response'
-    runtime.store.finish(chat.id, turn.message, 'complete')
+    await runtime.acceptMessage(owner.id, chat.id, 'saved-request', 'Keep my history')
+    runtime.store.saveMessage(chat.id, { id: 'saved-reply', role: 'assistant', content: 'Saved response', status: 'complete' })
     const history = runtime.store.get(owner.id, chat.id).messages
     const root = (await runtime.registry.workspace(owner.id)).root
     const summary = join(root, 'sections', second.id, 'summary.md')

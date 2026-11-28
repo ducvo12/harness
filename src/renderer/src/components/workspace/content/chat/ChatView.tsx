@@ -1,14 +1,11 @@
 import type { AgentMessage } from "../../../../../../shared/agent";
-import { bridgeError, type Result, type SavedConnection } from "../../../../../../shared/chat";
 import { isLiveRun, type RunIntent } from "../../../../../../shared/run";
 import { emptyChatDraft } from "../../../../app/useChatDrafts";
 import { chatKey } from "../../../../app/useWorkspaceChats";
 import { chatId, type ChatDestination } from "../../layout/tabs";
-import { useChatContext, useConnectionsContext } from "./ChatContext";
+import { useChatContext } from "./ChatContext";
 import ActivityPanel from "./activity/ActivityPanel";
-import ApprovalPrompt from "./run/ApprovalPrompt";
 import Composer from "./composer/Composer";
-import QuestionPrompt from "./run/QuestionPrompt";
 import RunControls from "./run/RunControls";
 import Transcript from "./transcript/Transcript";
 import {
@@ -16,10 +13,6 @@ import {
   messageWithAttachments,
   type ChatAttachment,
 } from "./attachments";
-import {
-  chatModelBinding,
-  useConnectionModel,
-} from "./composer/useConnectionModel";
 import { useAttachmentPicker } from "./composer/useAttachmentPicker";
 
 export interface ComposerDraft {
@@ -33,18 +26,10 @@ interface ChatViewProps {
 }
 
 const noMessages: AgentMessage[] = [];
-const noConnections: SavedConnection[] = [];
 
 export default function ChatView({ conversation, tabId }: ChatViewProps) {
   const { agents, chatDrafts, chatSession, showSavedChat, positions } =
     useChatContext();
-  const {
-    connections,
-    selectedConnection,
-    selectConnection,
-    retry: retryConnections,
-    openSettings,
-  } = useConnectionsContext();
   const conversationId = conversation.id;
   const draftId = chatId(conversation);
   const identity = { agentId: conversation.agentId, id: draftId };
@@ -66,19 +51,6 @@ export default function ChatView({ conversation, tabId }: ChatViewProps) {
   const run = chat?.run;
   const busy = Boolean(run && isLiveRun(run));
   const submitting = Boolean(chat?.submitting);
-  const savedConnections = connections?.ok ? connections.value : noConnections;
-  const { connection, model, effort } = chatModelBinding(
-    savedConnections,
-    selectedConnection,
-    messages,
-    run,
-  );
-  const modelSelection = useConnectionModel(
-    connection,
-    model,
-    conversationId,
-    effort,
-  );
   const loaded = !conversationId || result?.ok === true;
   const changeAttachments = (attachments: ChatAttachment[]) =>
     onDraftChange({ attachments });
@@ -93,17 +65,15 @@ export default function ChatView({ conversation, tabId }: ChatViewProps) {
 
   async function send(intent: RunIntent) {
     if (!agent || !loaded || submitting) return;
-    const available = modelSelection.ready ? connection : undefined;
-    if (intent !== "message" && !available) return;
-    if (intent === "message" && !draft.text.trim() && !draft.attachments.length)
+    if (intent !== "message") {
+      await chatSession.submit(identity, { text: "", intent });
       return;
+    }
+    if (!draft.text.trim() && !draft.attachments.length) return;
 
     let text: string;
     try {
-      text =
-        intent === "message"
-          ? messageWithAttachments(draft.text, draft.attachments)
-          : "";
+      text = messageWithAttachments(draft.text, draft.attachments);
     } catch (error) {
       onError(
         error instanceof Error
@@ -112,27 +82,22 @@ export default function ChatView({ conversation, tabId }: ChatViewProps) {
       );
       return;
     }
-    const request = {
-      connection: available,
-      model: modelSelection.model,
-      effort: modelSelection.effort,
-      text,
-      intent,
-    };
-    // TODO(human): submit the run with chatSession.submit(identity, request, message).
-  }
 
-  async function request(
-    action: () => Promise<Result<void>>,
-  ): Promise<boolean> {
-    try {
-      const outcome = await action();
-      if (outcome.ok) return true;
-      onError(outcome.error);
-    } catch {
-      onError(bridgeError);
-    }
-    return false;
+    await chatSession.submit(identity, { text, intent }, {
+      images: imagesFromAttachments(draft.attachments),
+      messageId: chatDrafts.get(draftId)?.pendingId,
+      location: conversation.location,
+      started: (pendingId) => {
+        chatDrafts.patch(conversation, { pendingId });
+        chatDrafts.checkpoint();
+      },
+      accepted: (saved, pendingId) => {
+        if (chatDrafts.get(draftId)?.pendingId === pendingId) {
+          chatDrafts.clear(draftId);
+        }
+        showSavedChat(saved);
+      },
+    });
   }
 
   async function stop() {
@@ -144,8 +109,6 @@ export default function ChatView({ conversation, tabId }: ChatViewProps) {
     }
   }
 
-  const approval = chat?.approval;
-  const question = run?.question;
   return (
     <div className="workspace-chat" data-chat-draft-id={draftId}>
       <div className="workspace-chat-layout">
@@ -163,8 +126,6 @@ export default function ChatView({ conversation, tabId }: ChatViewProps) {
           conversationId={conversationId}
           loaded={loaded}
           messages={messages}
-          run={run}
-          onStop={stop}
         />
 
         {/* The user input area as a whole */}
@@ -173,82 +134,10 @@ export default function ChatView({ conversation, tabId }: ChatViewProps) {
             <RunControls
               run={run}
               messages={messages}
-              disabled={!modelSelection.ready || !loaded || submitting}
+              disabled={!loaded || submitting}
               onContinue={() => send("continue")}
               onRunPending={() => send("pending")}
-              onCancelPending={async () => {
-                if (
-                  agent &&
-                  conversationId &&
-                  (await request(() =>
-                    window.granite.runs.cancelPending(agent.id, conversationId),
-                  ))
-                )
-                  onReload();
-              }}
             />
-          )}
-
-          {run && question && (
-            <QuestionPrompt
-              key={question.id}
-              question={question}
-              autoFocus={false}
-              onAnswer={(answers) =>
-                request(() =>
-                  window.granite.harness.answer(run.id, question.id, answers),
-                )
-              }
-              onReject={() =>
-                request(() =>
-                  window.granite.harness.rejectQuestion(run.id, question.id),
-                )
-              }
-            />
-          )}
-
-          {approval && (
-            <ApprovalPrompt
-              key={approval.id}
-              request={approval}
-              autoFocus={false}
-              onAnswer={async (allow) => {
-                await request(() =>
-                  window.granite.harness.approve(
-                    approval.requestId,
-                    approval.id,
-                    allow,
-                  ),
-                );
-              }}
-            />
-          )}
-
-          {connections && !connections.ok && (
-            <div className="error" role="alert">
-              {connections.error}
-
-              <button type="button" onClick={retryConnections}>
-                Retry
-              </button>
-            </div>
-          )}
-
-          {loaded && model && !connection && (
-            <div className="error" role="alert">
-              Restore this chat’s saved connection to get a reply.
-              {savedConnections.length > 0 && (
-                <button type="button" onClick={openSettings}>
-                  Manage connections
-                </button>
-              )}
-            </div>
-          )}
-
-          {modelSelection.error && (
-            <p className="error" role="alert">
-              {modelSelection.error}
-            </p>
           )}
 
           {chat?.error && (
@@ -268,10 +157,6 @@ export default function ChatView({ conversation, tabId }: ChatViewProps) {
 
           <Composer
             agent={agent}
-            connections={savedConnections}
-            connection={connection}
-            modelSelection={modelSelection}
-            messages={messages}
             draft={draft.text}
             attachments={draft.attachments}
             attachmentPicker={attachmentPicker}
@@ -279,8 +164,6 @@ export default function ChatView({ conversation, tabId }: ChatViewProps) {
             loaded={loaded}
             submitting={submitting}
             run={run}
-            onSelectConnection={selectConnection}
-            onOpenSettings={openSettings}
             onDraftChange={(text) => onDraftChange({ text })}
             onSend={() => send("message")}
             onStop={stop}
