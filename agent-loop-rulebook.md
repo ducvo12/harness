@@ -122,7 +122,7 @@ Coder's rejected findings with reasons:
 <list, or none>
 
 Classify every finding:
-- BLOCKING: a bug, a failing build/test, a missing acceptance criterion, a break of the out-of-scope list, or a security issue.
+- BLOCKING: a bug, a failing build/test, a missing acceptance criterion, a break of the out-of-scope list, a security issue, or a change to kept code that the plan did not require. Any user-visible defect is BLOCKING, even a small one. If you are unsure, mark it BLOCKING and say why.
 - NON-BLOCKING: style, naming, small refactors, nice-to-haves.
 Only BLOCKING findings send the work back. Be strict about that line.
 

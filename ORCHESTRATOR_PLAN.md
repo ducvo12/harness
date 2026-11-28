@@ -110,6 +110,15 @@ Open questions:
 4. Two agents in parallel, each in its own git worktree.
 5. Agent-spawned subagents through the app's MCP server, which completes v1.
 
+### Carried-over notes
+
+From run 01 (remove the harness). Fold each into the plan that touches it.
+
+- **Milestone 1:** `src/backend/agents/runtime.ts` (~line 424) loads a retried message *before* its database transaction starts. That is safe only while the worker handles one call at a time. Streaming adapters make calls concurrent, so move the read inside the transaction.
+- **Milestone 2:** `RunSnapshot.question` and `RecoveryNotice` were removed. `QuestionPrompt` needs a new data source, and interrupted runs need a recovery notice again.
+- **Whenever packaging is touched:** `docs/third-party/pass4-notices.txt` is down to its header. Deleting it also means removing the `extraResources` entry in `package.json`.
+- **Known, no action:** the rewritten `workspaceEntries` and `workspaceText` in `src/backend/workspace/workspace.ts` replaced `deepagents`. They are covered by the symlink and size tests, and they are a path-security boundary, so review any change there carefully. Old `repository_runs` rows stay on disk by design.
+
 ## Building it: the Paradev code → review loop
 
 I build this app using Paradev with a multi-agent loop. Full operating rules are in [agent-loop-rulebook.md](agent-loop-rulebook.md), which goes to the lead along with the goal and a `plan.md`.
@@ -118,6 +127,7 @@ I build this app using Paradev with a multi-agent loop. Full operating rules are
 
 - Plan each feature with **Opus**, interactively, before the loop starts. The output is a plan file in `plans/`, following the format of `plans/01-remove-harness.md`.
 - Plan **what and where**, not **how**: goal, testable acceptance criteria, out of scope, interfaces, affected areas, and a few lines of future constraints.
+- Write acceptance criteria as the **visible end state**, e.g. "no pending indicator remains after sending", not "nothing hangs". Run 01 passed a stuck pending bar because its criterion was vague.
 - Open questions must be resolved before handoff.
 - The plan goes **word for word** to both the coder and the reviewer. It is the coder's spec and the reviewer's grading standard.
 
