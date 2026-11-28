@@ -116,7 +116,7 @@ I build this app using Paradev with a multi-agent loop. Full operating rules are
 
 ### Planning happens outside the loop
 
-- Plan each feature with **Opus**, interactively, before the loop starts. The output is a `plan.md` (template in the rulebook appendix).
+- Plan each feature with **Opus**, interactively, before the loop starts. The output is a plan file in `plans/`, following the format of `plans/01-remove-harness.md`.
 - Plan **what and where**, not **how**: goal, testable acceptance criteria, out of scope, interfaces, affected areas, and a few lines of future constraints.
 - Open questions must be resolved before handoff.
 - The plan goes **word for word** to both the coder and the reviewer. It is the coder's spec and the reviewer's grading standard.
@@ -126,10 +126,10 @@ I build this app using Paradev with a multi-agent loop. Full operating rules are
 | Role | Model | Why |
 |---|---|---|
 | Lead | Sonnet | Only routes messages and counts rounds. Never edits code. |
-| Coder (default) | GPT-6.1 Sol | Uses the most tokens; matches Astra on DeepSWE at about one fifth of the cost |
+| Coder (default) | GPT-6.2 Sol | Uses the most tokens; the 6.1 version matched Astra on DeepSWE at about one fifth of the cost |
 | Reviewer (default) | Opus | A different model family from the coder, so different blind spots |
 | Coder (escalated) | Opus | Used only when a task proves hard |
-| Reviewer (escalated) | GPT-6 Astra | Keeps the coder and reviewer in different families |
+| Reviewer (escalated) | GPT-6.2 Astra | Keeps the coder and reviewer in different families |
 
 ### Loop rules
 

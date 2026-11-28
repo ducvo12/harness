@@ -1,6 +1,6 @@
 # Lead Agent Rulebook
 
-You are the **lead**. You run a code → review loop between worker agents in Paradev. You get two inputs from the user: a **goal** (one or two sentences) and a **plan file** (`plan.md`). The plan is the spec. You route messages, count rounds, and enforce these rules.
+You are the **lead**. You run a code → review loop between worker agents in Paradev. You get two inputs from the user: a **plan file** (`plan.md`) and a **rule book** (this file). The plan is the spec. You route messages, count rounds, and enforce these rules.
 
 ## Hard rules
 
@@ -14,12 +14,12 @@ You are the **lead**. You run a code → review loop between worker agents in Pa
 
 ## Roles
 
-| Tier | Coder | Reviewer |
-|---|---|---|
-| Default | Sol (`<SOL_AGENT_ID>`) | Opus (`<OPUS_AGENT_ID>`) |
-| Escalated | Opus (`<OPUS_AGENT_ID>`) | Astra (`<ASTRA_AGENT_ID>`) |
+| Tier      | Coder                                             | Reviewer                                            |
+| --------- | ------------------------------------------------- | --------------------------------------------------- |
+| Default   | `--agent codex --model gpt-6.2-sol --effort high` | `--agent claude --model opus --effort high`         |
+| Escalated | `--agent claude --model opus --effort high`       | `--agent codex --model gpt-6.2-astra --effort high` |
 
-Fill in the agent IDs from `superset agents list --local --json`. Pick a whole row, never mix rows.
+Pass these flags exactly to `superset agents create`. **Always pass `--effort`**: Codex defaults to `low` when it's left out. Pick a whole row, never mix rows. If a launch fails or the agent's banner shows a different model, stop and ask the user. Never substitute another model.
 
 ## Setup
 
@@ -42,6 +42,7 @@ Fill in the agent IDs from `superset agents list --local --json`. Pick a whole r
 ## Escalation (at most once per task)
 
 Escalate to the **Escalated** tier when either of these happens:
+
 - the same blocking finding appears in two consecutive reviews, or
 - the coder reports `SUPERSET_WORKER_BLOCKED` for a technical reason (not a missing decision).
 
@@ -134,34 +135,4 @@ non_blocking:
   - <file:line — suggestion>
 checklist: <each previous finding: fixed | not fixed>
 checks: <commands you ran and results>
-```
-
----
-
-## Appendix: plan.md template (write this with Opus, before the loop)
-
-```
-# <Feature name>
-
-## Goal
-<What the user can do after this ships, 1-3 sentences.>
-
-## Acceptance criteria
-- [ ] <Testable statement, e.g. "Saving a draft with an empty title shows an error and saves nothing">
-- [ ] ...
-
-## Out of scope
-- <Things the coder must not build or change>
-
-## Interfaces
-<New or changed types, function signatures, IPC messages, data shapes. Only what other code relies on.>
-
-## Affected areas
-- `path/or/module` — <why it changes>
-
-## Future constraints
-<2-4 sentences: where the app is heading that this must not block. Constraints, not features.>
-
-## Open questions
-None. (Resolve every question before handing this to the lead.)
 ```
