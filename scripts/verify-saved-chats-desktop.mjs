@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { desktopSession } from './desktop/session.mjs'
@@ -9,9 +8,7 @@ import { desktopSession } from './desktop/session.mjs'
 const directory = await mkdtemp(join(tmpdir(), 'granite-saved-chats-'))
 const existingProfile = join(directory, 'existing-profile')
 const executable = './node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'
-const prompts = []
 const sampleImage = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII='
-let held
 
 function pasteImage(selector) {
   return `(() => {
@@ -22,85 +19,6 @@ function pasteImage(selector) {
       .dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
   })()`
 }
-function streamEvent(response, delta, finishReason = null) {
-  response.write(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: finishReason }] })}\n\n`)
-}
-
-function streamTool(response, name, args, id) {
-  streamEvent(response, { tool_calls: [{
-    index: 0, id, type: 'function',
-    function: { name, arguments: JSON.stringify(args) }
-  }] })
-  streamEvent(response, {}, 'tool_calls')
-}
-
-const provider = createServer(async (request, response) => {
-  if (request.url === '/v1/models') {
-    response.writeHead(200, { 'Content-Type': 'application/json' })
-    response.end('{"data":[{"id":"saved-chat-test","context_window":65536}]}')
-    return
-  }
-
-  let raw = ''
-  for await (const chunk of request) raw += chunk
-  const messages = JSON.parse(raw).messages
-  const userIndex = messages.findLastIndex(message => message.role === 'user')
-  const prompt = messages[userIndex].content
-  if (Array.isArray(prompt)) {
-    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    const image = prompt.find(part => part.type === 'image_url')
-    streamEvent(response, { content: image?.image_url?.url === sampleImage ? 'Received the attached image.' : 'Image data missing.' })
-    streamEvent(response, {}, 'stop')
-    response.end('data: [DONE]\n\n')
-    return
-  }
-
-  prompts.push(prompt)
-  if (prompt === 'Provider refuses this message') {
-    response.writeHead(400, { 'Content-Type': 'application/json' })
-    response.end('{"error":{"message":"Fixture rejected the request"}}')
-    return
-  }
-  response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-  if (prompt === 'Keep working in this chat' || prompt === 'Hold for steering') {
-    held = response
-    streamEvent(response, { content: 'Partial saved-chat reply' })
-    return
-  }
-  if (prompt === 'Start a General chat') {
-    held = response
-    streamEvent(response, { content: 'Reply in the new General chat' })
-    return
-  }
-  if (prompt === 'Ask me a question') {
-    streamTool(response, 'ask_user', { questions: [{ title: 'What should the project be called?' }] }, 'workspace-question')
-  } else if (prompt === 'Write the baseline file' || prompt === 'Write a file and run a terminal') {
-    const baseline = prompt === 'Write the baseline file'
-    const outputs = messages.slice(userIndex + 1).filter(message => message.role === 'tool')
-    if (!outputs.length) {
-      streamTool(response, 'repo_write', {
-        path: baseline ? 'baseline.txt' : 'live.txt',
-        content: baseline ? 'baseline\n' : 'first\nsecond\n',
-        revision: null
-      }, 'workspace-write')
-    } else if (baseline) {
-      streamEvent(response, { content: 'Baseline file written.' })
-      streamEvent(response, {}, 'stop')
-    } else if (outputs.length === 1) {
-      streamTool(response, 'repo_command_start', {
-        command: 'printf "Waiting for input\\n"; read answer'
-      }, 'workspace-terminal')
-    } else {
-      // Leave the terminal active until the workspace stops the run.
-      return
-    }
-  } else {
-    streamEvent(response, { content: prompt === 'Start a project chat' ? 'Reply in the new project chat' : 'Thanks for naming the project.' })
-    streamEvent(response, {}, 'stop')
-  }
-  response.end('data: [DONE]\n\n')
-})
-
 function workspaceSession(profile, entry) {
   return desktopSession(profile, 9462, { ELECTRON_RENDERER_URL: '' }, entry)
 }
@@ -288,14 +206,16 @@ async function verifyDrafts(fresh, agentId) {
     'restored composer is ready without a provider')
   await click('Send message')
   await wait(() => evaluate('document.querySelector(".saved-transcript")?.textContent.includes("Outline saved on quit")'), 'outgoing message appears without a provider')
-  await wait(() => evaluate('document.querySelector(".workspace-chat .error")?.textContent.includes("Connect an available model")'), 'missing provider is reported after acceptance')
+  await wait(() => evaluate('document.querySelector(".saved-message-status")?.textContent === "No agent connected yet."'), 'the assistant error appears after acceptance')
   await wait(() => evaluate(`[...document.querySelectorAll('.workspace-chat-activity details')].some(item =>
     item.querySelector('summary').textContent.includes('notes.txt') && item.textContent.includes('Roadmap notes')
   )`), 'sent attachment appears in the same activity box')
   assert.equal(await draft(), '')
   const [chat] = await conversations()
   const saved = await evaluate(`window.granite.conversations.get(${JSON.stringify(agentId)}, ${JSON.stringify(chat.id)})`)
-  assert.equal(saved.value.messages.length, 1)
+  assert.equal(saved.value.messages.filter(message => message.role === 'user').length, 1)
+  assert.equal(saved.value.messages[1].role, 'assistant')
+  assert.equal(saved.value.messages[1].error, 'No agent connected yet.')
   assert.match(saved.value.messages[0].content, /Roadmap notes/)
   assert.match(saved.value.messages[0].content, /PDF attachment fixture/)
   const [pasted, photo] = saved.value.messages[0].images
@@ -450,7 +370,6 @@ function seedProfile() {
 
 try {
   seedProfile()
-  await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve))
 
   const entry = join(directory, 'workspace.cjs')
   await writeFile(entry, `
@@ -494,12 +413,6 @@ try {
   const draft = () => evaluate(`document.querySelector(${JSON.stringify(composer)})?.value`)
   const transcriptContains = phrase => evaluate(`Boolean([...document.querySelectorAll('.saved-transcript')]
     .find(transcript => transcript.textContent.includes(${JSON.stringify(phrase)})))`)
-  const activeRuns = () => evaluate(`(async () => {
-    const result = await window.granite.runs.list()
-    if (!result.ok) throw new Error(result.error)
-    return result.value
-  })()`)
-
   function closeAndMeasureFade() {
     return evaluate(`(async () => {
       const pane = document.querySelector(${JSON.stringify(content + ' .pane')})
@@ -536,15 +449,6 @@ try {
   const header = () => evaluate('document.querySelector(".saved-transcript-header")?.textContent')
 
   try {
-    await desktop.launch()
-    const connection = await evaluate(`window.granite.connections.save({
-      name: 'Local test',
-      baseUrl: 'http://127.0.0.1:${provider.address().port}/v1',
-      model: 'saved-chat-test',
-      apiKey: ''
-    })`)
-    assert.equal(connection.ok, true, connection.error)
-    await desktop.quit()
     await desktop.launch()
     await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
     await wait(() => evaluate("Boolean([...document.querySelectorAll('.agent-explorer button')].find(button => button.textContent === 'Archive'))"), 'saved agents')
@@ -603,54 +507,24 @@ try {
       return reader.scrollHeight - reader.clientHeight - reader.scrollTop <= 1
     })()`))
     assert.equal(await draft(), 'Draft for the long chat')
-    assert.equal(prompts.length, 0, 'opening and docking chats does not prompt the model')
-
+    const historyBefore = await evaluate('document.querySelectorAll(".saved-message").length')
     await fill(composer, 'Keep working in this chat', 'textarea')
     await click('Send message')
-    await wait(() => transcriptContains('Partial saved-chat reply'), 'live reply in the saved chat')
+    await wait(() => transcriptContains('No agent connected yet.'), 'disconnected error in the saved chat')
     assert.equal(await draft(), '')
-    assert.deepEqual(prompts, ['Keep working in this chat'])
-    const [running] = await activeRuns()
-    assert.equal(running.phase, 'streaming')
-    const closeLongChat = () => evaluate(`document.querySelector(${JSON.stringify(content + ' .tab-close')}).click()`)
-    await closeLongChat()
-    await wait(async () => await tabCount() === 0, 'last chat closes during the run')
-    await wait(() => evaluate('!document.querySelector(".workspace[data-transition]")'), 'pane exit finishes')
-    assert.equal((await activeRuns())[0].phase, 'streaming')
-    streamEvent(held, { content: ' followed by text while closed' })
-
-    await click('Long saved chat')
-    await wait(() => transcriptContains('Partial saved-chat reply followed by text while closed'), 'reopened chat shows the same live reply')
-    assert.equal((await activeRuns())[0].id, running.id)
-    await click('■ Stop')
-    await wait(async () => (await activeRuns())[0].phase === 'stopped', 'reopened chat can stop its run')
-    await wait(() => evaluate('!document.querySelector(".stop-button")'), 'Stop clears after the run settles')
-    assert.ok(await transcriptContains('Partial saved-chat reply followed by text while closed'))
-
+    assert.equal(await evaluate('document.querySelectorAll(".saved-message").length'), historyBefore + 2)
+    await wait(() => evaluate('!document.querySelector(".stop-button")'), 'the disconnected run settles')
     await click('Project saved chat')
     await wait(() => transcriptContains('Project transcript'), 'project chat ready')
-    await fill(composer, 'Ask me a question', 'textarea')
-    await click('Send message')
-    const answer = '.question-panel input'
-    await wait(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(answer)}))`), 'dedicated answer input')
-    assert.ok(await evaluate(`document.querySelector(${JSON.stringify(answer)}).getBoundingClientRect().bottom
-      <= document.querySelector(${JSON.stringify(composer)}).getBoundingClientRect().top`))
-    assert.equal(await draft(), '')
-    await fill(composer, 'Unsent composer draft', 'textarea')
-    await fill(answer, 'Orchard', 'input')
-    await click('Submit')
-    await wait(() => transcriptContains('Thanks for naming the project.'), 'answer resumes the run')
-    assert.equal(await draft(), 'Unsent composer draft')
-    assert.equal(prompts[1], 'Ask me a question')
-    assert.match(prompts[2], /User answer to question.*Orchard/s)
+    assert.equal(await draft(), 'Draft for the project chat')
+    await fill(composer, '', 'textarea')
 
     await click('Add tab to Group 1')
     await wait(() => evaluate('Boolean([...document.querySelectorAll(".agent-explorer button")].find(button => button.textContent === "Second agent"))'), 'agent picker')
     await click('Second agent')
     await wait(() => evaluate('document.querySelector(".agent-explorer")?.textContent.includes("No saved chats.")'), 'second agent tree')
     assert.equal(await tabCount(), 2)
-    assert.equal(prompts.length, 3)
-    console.log('Saved-chat layout, draft isolation, live streaming across close and reopen, Stop, and the separate question input passed.')
+    console.log('Saved-chat layout, draft isolation, and saving a disconnected send passed.')
 
     await closeChat('Long saved chat')
     await wait(async () => await tabCount() === 1, 'only the project chat remains')
@@ -708,10 +582,9 @@ try {
     assert.equal(await activeTabId(), generalTab)
     assert.equal(await draft(), 'Start a General chat')
     assert.equal((await savedChats()).length, savedCount)
-    assert.equal(prompts.length, 3)
 
     await click('Send message')
-    await wait(() => transcriptContains('Reply in the new General chat'), 'first General message streams')
+    await wait(() => transcriptContains('Start a General chat'), 'first General message is visible')
     await wait(() => evaluate('Boolean(document.querySelector(".tree-entry[title=\'Start a General chat\']"))'), 'new General chat appears in Explorer')
     assert.equal(await activeTabId(), generalTab)
     const savedGeneral = (await savedChats()).find(chat => chat.title === 'Start a General chat')
@@ -728,7 +601,7 @@ try {
       send.click()
       send.click()
     })()`)
-    await wait(async () => (await savedChats()).some(chat => chat.title === 'Start a project chat'), 'project message is accepted while General streams')
+    await wait(async () => (await savedChats()).some(chat => chat.title === 'Start a project chat'), 'project message is accepted once')
     const newChats = await savedChats()
     const savedProject = newChats.find(chat => chat.title === 'Start a project chat')
     assert.equal(newChats.length, savedCount + 2)
@@ -736,17 +609,16 @@ try {
     assert.equal(savedProject.projectId, release.id)
 
     await click('Start a General chat')
-    await click('■ Stop')
+    await evaluate('window.granite.stop(crypto.randomUUID())')
     await wait(() => evaluate('Boolean(document.querySelector(".tree-entry[title=\'Start a project chat\']"))'), 'new project chat appears in Explorer')
     await click('Start a project chat')
-    await wait(() => transcriptContains('Reply in the new project chat'), 'project reply arrives')
+    await wait(() => transcriptContains('Start a project chat'), 'outgoing project message is visible')
     assert.equal(await activeTabId(), projectTab)
     await closeTab(projectTab)
     await wait(async () => await tabCount() === 1, 'new saved project tab closes')
     await click('Start a project chat')
-    await wait(() => transcriptContains('Reply in the new project chat'), 'new project chat reopens from storage')
+    await wait(() => transcriptContains('Start a project chat'), 'new project chat reopens from storage')
     assert.notEqual(await activeTabId(), projectTab)
-    assert.deepEqual(prompts.slice(3), ['Start a General chat', 'Start a project chat'])
 
     const storageKey = 'granite.workspace.layout'
     const noteRow = '.tree-file[title="/notes/Workspace.md"]'
@@ -791,7 +663,7 @@ try {
     await click('New chat')
     const unsavedTab = await evaluate('document.activeElement.closest("[role=tabpanel]").getAttribute("aria-labelledby")')
     await click('Start a project chat')
-    await wait(() => transcriptContains('Reply in the new project chat'), 'saved chat is selected beside the note')
+    await wait(() => transcriptContains('Start a project chat'), 'saved chat is selected beside the note')
     const savedGeometry = await geometry()
     const expected = { ...savedGeometry, panes: savedGeometry.panes.map(pane => ({
       ...pane, tabs: pane.tabs.filter(([id]) => id !== unsavedTab)
@@ -805,11 +677,11 @@ try {
     await desktop.quit()
     await desktop.launch()
     await wait(() => evaluate(filePreview), 'file preview restored without its draft')
-    await wait(() => transcriptContains('Reply in the new project chat'), 'saved chat restored without an Explorer click')
+    await wait(() => transcriptContains('Start a project chat'), 'saved chat restored without an Explorer click')
     assert.deepEqual(await geometry(), expected)
 
     await click('Start a General chat')
-    await wait(() => transcriptContains('Reply in the new General chat'), 'restored inactive chat loads when selected')
+    await wait(() => transcriptContains('Start a General chat'), 'restored inactive chat loads when selected')
     assert.equal(await evaluate(`document.getElementById(${JSON.stringify(generalTab)}).ariaSelected`), 'true')
     await click('Start a project chat')
     const removed = await evaluate(`window.granite.conversations.delete(${JSON.stringify(agentId)}, ${JSON.stringify(savedGeneral.id)})`)
@@ -818,8 +690,7 @@ try {
     await desktop.quit()
     await desktop.launch()
     await wait(async () => !await tabPresent(generalTab) && !await tabPresent(noteTab), 'deleted chat and file are removed on restore')
-    await wait(() => transcriptContains('Reply in the new project chat'), 'surviving chat still opens')
-    assert.deepEqual(prompts.slice(3), ['Start a General chat', 'Start a project chat'])
+    await wait(() => transcriptContains('Start a project chat'), 'surviving chat still opens')
 
     await wait(async () => !JSON.stringify(await stored()).includes(noteTab), 'reconciled layout written to storage')
     await evaluate(`localStorage.setItem(${JSON.stringify(storageKey)}, '{"version":1,"layout":null}')`)
@@ -831,36 +702,19 @@ try {
     await click('Archive')
     await wait(() => evaluate('Boolean(document.querySelector(".agent-explorer .new-chat-button"))'), 'Archive is ready after resetting layout')
     await click('New chat')
-    await fill(composer, 'Provider refuses this message', 'textarea')
+    await fill(composer, 'Save despite no agent', 'textarea')
     await click('Send message')
-    await wait(() => transcriptContains('Provider refuses this message'), 'outgoing message appears after provider rejection')
-    await wait(() => evaluate('Boolean(document.querySelector(".workspace-chat [role=alert]"))'), 'provider rejection is reported')
-    const rejected = (await savedChats()).find(chat => chat.title === 'Provider refuses this message')
+    await wait(() => transcriptContains('Save despite no agent'), 'outgoing message appears without an agent')
+    await wait(() => transcriptContains('No agent connected yet.'), 'disconnected send is reported')
+    const rejected = (await savedChats()).find(chat => chat.title === 'Save despite no agent')
     assert.ok(rejected)
     const rejectedChat = await evaluate(`window.granite.conversations.get(${JSON.stringify(agentId)}, ${JSON.stringify(rejected.id)})`)
     assert.equal(rejectedChat.value.messages.filter(message => message.role === 'user').length, 1)
     assert.equal(await draft(), '')
-    await click('New chat')
-    await fill(composer, 'Hold for steering', 'textarea')
-    await click('Send message')
-    await wait(() => transcriptContains('Partial saved-chat reply'), 'run is streaming before steering')
-    const beforeSteering = (await activeRuns()).find(run => run.phase === 'streaming')
-    await fill(composer, 'Steer the active reply', 'textarea')
-    await click('Send update')
-    await wait(() => transcriptContains('Thanks for naming the project.'), 'steering resumes the live run')
-    const steered = await evaluate(`window.granite.conversations.get(${JSON.stringify(agentId)},
-      ${JSON.stringify(beforeSteering.conversationId)})`)
-    const messages = steered.value.messages.filter(message => message.role === 'user')
-    assert.deepEqual(messages.map(message => message.content), ['Hold for steering', 'Steer the active reply'])
-    assert.ok(messages.every(message => message.runId === beforeSteering.id))
     console.log('Workspace order, widths, splits, and saved tabs survived restart. Deleted tabs and malformed snapshots recovered.')
 
     const repository = await evaluate(`window.granite.organization.createRepository(${JSON.stringify(agentId)}, ${JSON.stringify(release.id)})`)
     assert.equal(repository.ok, true, repository.error)
-    const tools = await evaluate(`window.granite.harness.save(${JSON.stringify(agentId)}, {
-      instructions: '', terminal: true, approveWrites: true, skills: true, mcpServers: []
-    })`)
-    assert.equal(tools.ok, true, tools.error)
     await evaluate(`[...document.querySelectorAll('.agent-explorer summary')]
       .find(summary => summary.textContent.trim() === 'Release' && !summary.parentElement.open)?.click()`)
 
@@ -868,46 +722,17 @@ try {
       const tab = [...document.querySelectorAll('[role=tab][aria-selected=true]')].find(tab => tab.textContent.trim() === ${JSON.stringify(title)})
       return tab?.closest('.pane').querySelector('.workspace-chat-activity')
     })()`
-    const totals = title => evaluate(`${activityFor(title)}?.querySelector('.activity-line-totals')?.ariaLabel`)
-    const terminalCount = title => evaluate(`[...${activityFor(title)}?.querySelectorAll('.activity-disclosure') ?? []]
-      .find(button => button.querySelector('.activity-section-label').textContent === 'Terminal processes')
-      ?.querySelector('.activity-count').textContent`)
     const baselineTitle = 'Project saved chat'
     const liveTitle = 'Start a project chat'
     const activityPosition = title => evaluate(`getComputedStyle(${activityFor(title)}.querySelector('.workspace-activity-panel')).position`)
-    const openCompactActivity = title => evaluate(`(() => {
-      const button = ${activityFor(title)}.querySelector('.workspace-activity-toggle')
-      if (button.getClientRects().length && button.ariaExpanded === 'false') button.click()
-    })()`)
-
     await click(baselineTitle)
     const baselineTab = await activeTabId()
-    await fill(composer, 'Write the baseline file', 'textarea')
-    await click('Send message')
-    await wait(() => transcriptContains('Baseline file written.'), 'baseline repository reply')
-    await wait(async () => await totals(baselineTitle) === '1 lines added, 0 lines removed', 'baseline line totals')
     await rpc('Emulation.setDeviceMetricsOverride', { width: 1680, height: 900, deviceScaleFactor: 1, mobile: false })
     await wait(async () => await activityPosition(baselineTitle) === 'static', 'wide chat shows the activity sidebar')
     await click(liveTitle)
-    await wait(async () => await totals(liveTitle) === '0 lines added, 0 lines removed', 'switching tabs clears the previous chat’s totals')
     await dragTab(baselineTab, content + ' .pane-body', 0.78, 0.5, '.pane-dock-preview')
-    await wait(async () => await totals(baselineTitle) === '1 lines added, 0 lines removed', 'docked chat restores its saved totals')
     await wait(async () => await activityPosition(baselineTitle) === 'absolute' && await activityPosition(liveTitle) === 'absolute', 'both narrow panes use popovers')
     assert.equal(await evaluate(`${activityFor(liveTitle)}.querySelector('.workspace-activity-panel').getClientRects().length`), 0)
-
-    const livePane = await evaluate(`${activityFor(liveTitle)}.closest('.pane').dataset.paneId`)
-    const liveScope = `[data-pane-id="${livePane}"]`
-    await fill(liveScope + ' textarea[aria-label="Message"]', 'Write a file and run a terminal', 'textarea')
-    await evaluate(`document.querySelector(${JSON.stringify(liveScope + ' .composer button[type=submit]')}).click()`)
-    await wait(async () => await totals(liveTitle) === '2 lines added, 0 lines removed' && await terminalCount(liveTitle) === '1', 'live line totals and terminal count')
-    assert.equal(await totals(baselineTitle), '1 lines added, 0 lines removed')
-    assert.equal(await terminalCount(baselineTitle), '0')
-    await openCompactActivity(liveTitle)
-    await evaluate(`[...${activityFor(liveTitle)}.querySelectorAll('.activity-disclosure')].forEach(button => button.click())`)
-    await evaluate(`${activityFor(liveTitle)}.querySelector('details:not(.repository-file-change) > summary').click()`)
-    await wait(() => evaluate(`${activityFor(liveTitle)}.querySelector('[aria-label="Terminal output"]')?.textContent.includes('Waiting for input')`), 'live terminal output')
-    await click('Stop task')
-    await wait(async () => await terminalCount(liveTitle) === '0', 'stopped terminal clears the count')
 
     const baselineComposer = `[aria-labelledby="${baselineTab}"] .composer`
     await evaluate(pasteImage(baselineComposer + ' textarea'))
@@ -917,23 +742,12 @@ try {
     await closeTab(baselineTab)
     await wait(async () => !await tabPresent(baselineTab), 'baseline chat closes before reopening')
     await click(baselineTitle)
-    await wait(async () => await totals(baselineTitle) === '1 lines added, 0 lines removed', 'reopened chat restores its line totals')
-    await openCompactActivity(baselineTitle)
-    await evaluate(`${activityFor(baselineTitle)}.querySelector('.activity-disclosure').click()`)
-    await wait(() => evaluate(`Boolean(${activityFor(baselineTitle)}.querySelector('.repository-file-change'))`), 'reopened chat loads its saved report')
-    await evaluate(`${activityFor(baselineTitle)}.querySelector('.repository-file-change > summary').click()`)
-    await wait(() => evaluate(`(() => {
-      const diff = ${activityFor(baselineTitle)}.querySelector('.repository-file-change pre')
-      return diff?.getBoundingClientRect().height > 0 && diff.textContent.includes('+baseline')
-    })()`), 'reopened chat shows its file diff')
-    console.log('Repository line totals, saved diffs, and live terminal output followed the correct workspace chat.')
-
     const reopenedTab = await evaluate(`${activityFor(baselineTitle)}.closest('.pane').querySelector('[role=tab][aria-selected=true]').id`)
     const reopenedComposer = `[aria-labelledby="${reopenedTab}"] .composer`
     await wait(() => evaluate(`document.querySelector(${JSON.stringify(reopenedComposer + ' img')})?.naturalWidth === 1`), 'image thumbnail is restored when reopening the chat')
     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(reopenedComposer + ' textarea')}).value`), '')
     await evaluate(`document.querySelector(${JSON.stringify(reopenedComposer + ' .send-button')}).click()`)
-    await wait(() => transcriptContains('Received the attached image.'), 'image-only message reaches the model as an image')
+    await wait(() => evaluate(`document.querySelector(${JSON.stringify(`[aria-labelledby="${reopenedTab}"] .saved-transcript .chat-message-image`)})?.naturalWidth === 1`), 'the image-only message is saved in the transcript')
     await wait(() => evaluate(`!document.querySelector(${JSON.stringify(reopenedComposer + ' .stop-button')})`), 'image-only reply settles')
 
     const fullAttachment = 'Sample line for attachment testing.\n'.repeat(2000).slice(0, 64_000)
@@ -946,13 +760,12 @@ try {
     })()`)
     await wait(() => evaluate(`document.querySelector(${JSON.stringify(reopenedComposer + ' .send-button')})?.disabled === false`), '64 KB attachment is ready to send')
     await evaluate(`document.querySelector(${JSON.stringify(reopenedComposer + ' .send-button')}).click()`)
-    await wait(() => prompts.some(prompt => prompt.includes(fullAttachment)), 'the local model receives all 64 KB of attached text')
+    await wait(() => evaluate(`document.querySelector(${JSON.stringify(`[aria-labelledby="${reopenedTab}"] .saved-transcript`)})
+      ?.textContent.includes(${JSON.stringify(fullAttachment)})`), 'the transcript contains all 64 KB of attached text')
   } finally {
     await desktop.quit()
   }
   console.log('The final chat pane held its fade. Explorer drafts, first sends, and reopening newly saved chats passed.')
 } finally {
-  provider.closeAllConnections()
-  provider.close()
   await rm(directory, { recursive: true, force: true })
 }

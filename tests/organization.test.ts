@@ -5,33 +5,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite'
 import { AgentRuntime } from '../src/backend/agents/runtime.ts'
-import { AgentFilesystem } from '../src/backend/workspace/filesystem.ts'
-
-test('workspace grep is literal and scoped before reading or spending its match budget', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'granite-workspace-grep-'))
-  try {
-    for (const path of ['notes', 'sections/private', 'projects/code', '.git']) await mkdir(join(root, path), { recursive: true })
-    await writeFile(join(root, 'sections/private/secret.md'), 'needle')
-    await writeFile(join(root, 'projects/code/secret.md'), 'needle')
-    await writeFile(join(root, '.git/secret'), 'needle')
-    await writeFile(join(root, 'notes/.hidden.md'), 'needle a.b')
-    await writeFile(join(root, 'notes/one.md'), 'needle aXb')
-    await writeFile(join(root, 'notes/two.md'), 'needle')
-    await writeFile(join(root, 'notes/.gitignore'), '*.md')
-    await writeFile(join(root, 'notes/binary.md'), Buffer.from([110, 0, 255]))
-    await symlink(join(root, 'sections/private'), join(root, 'notes/alias'))
-    const fs = new AgentFilesystem(root, { excludeOrganization: true })
-    assert.deepEqual((await fs.grep('needle', '/notes/one.md')).matches?.map(match => match.path), ['/notes/one.md'])
-    assert.deepEqual((await fs.grep('a.b', '/notes')).matches?.map(match => match.path), ['/notes/.hidden.md'])
-    const bounded = await fs.grep('needle', '/', null, 1)
-    assert.equal(bounded.matches?.length, 1)
-    assert.equal(bounded.matches?.[0].path, '/notes/.hidden.md')
-    assert.equal(bounded.truncated, true)
-    const all = await fs.grep('needle', '/', '*.md')
-    assert.deepEqual(all.matches?.map(match => match.path), ['/notes/.hidden.md', '/notes/one.md', '/notes/two.md'])
-    assert.equal(all.truncated, false)
-  } finally { await rm(root, { recursive: true, force: true }) }
-})
 
 test('flat databases migrate into one General per agent without changing history, files or native state on repeated reopen', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'granite-organization-migrate-'))
@@ -72,7 +45,9 @@ test('flat databases migrate into one General per agent without changing history
       assert.equal(chat.retention, 'permanent'); assert.equal(chat.expiresAt, null)
       assert.equal(chat.updatedAt, 123); assert.equal(chat.title, 'Old title')
       assert.equal(chat.createdAt, 124); assert.equal(chat.lastChattedAt, 124)
-      assert.deepEqual(chat.messages, [message]); assert.deepEqual(runtime.store.modelState('chat', 'key'), state)
+      assert.deepEqual(chat.messages, [message])
+      const native = runtime.store.saver.db.prepare("SELECT data FROM harness_state WHERE conversationId = 'chat' AND modelKey = 'key'").get()
+      assert.deepEqual(native, { data: JSON.stringify(state) })
       const row = runtime.store.saver.db.prepare('SELECT graphId, engine FROM conversations WHERE id = ?').get('chat')
       assert.deepEqual(row, { graphId: 'graph', engine: 'old-engine' })
       assert.equal(await runtime.read('atlas', '/identity.md'), 'Existing personality')
@@ -98,8 +73,7 @@ test('chat creation dates persist independently of activity and renaming', async
     assert.equal(chat.lastChattedAt, null)
     await runtime.renameConversation(agent.id, chat.id, 'Renamed empty chat')
     assert.equal(runtime.store.get(agent.id, chat.id).lastChattedAt, null)
-    const turn = runtime.store.begin(agent.id, chat.id, 'Hello', 'test')
-    runtime.store.finish(chat.id, turn.message, 'complete')
+    await runtime.acceptMessage(agent.id, chat.id, 'greeting', 'Hello')
     const activity = runtime.store.get(agent.id, chat.id).lastChattedAt
     assert.ok(activity! >= chat.createdAt)
     await runtime.renameConversation(agent.id, chat.id, 'Renamed again')
@@ -147,7 +121,7 @@ test('hierarchy persists, names do not move folders, ownership is checked and da
   } finally { runtime.close(); await rm(directory, { recursive: true, force: true }) }
 })
 
-test('moves retain transcript and IDs, enforce Closed/project boundaries and invalidate source continuation state', async () => {
+test('moves retain transcript and IDs, enforce Closed/project boundaries', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'granite-chat-moves-'))
   const runtime = await AgentRuntime.open(directory)
   try {
@@ -158,14 +132,11 @@ test('moves retain transcript and IDs, enforce Closed/project boundaries and inv
     const project = await runtime.createProject(agent.id, closed.id, 'Private planning')
     const chat = await runtime.createConversation(agent.id)
     await runtime.renameConversation(agent.id, chat.id, 'Planning chat')
-    const turn = runtime.store.begin(agent.id, chat.id, 'Keep my history', 'offline')
-    turn.message.content = 'Original response'
-    runtime.store.finish(chat.id, turn.message, 'complete')
+    await runtime.acceptMessage(agent.id, chat.id, 'original-request', 'Keep my history')
+    runtime.store.saveMessage(chat.id, { id: 'original-reply', role: 'assistant', content: 'Original response', status: 'complete' })
     assert.equal(runtime.store.get(agent.id, chat.id).title, 'Planning chat')
-    runtime.store.saveModelState(chat.id, 'key', [{ role: 'assistant', content: 'Old privileged context' }])
     const history = runtime.store.get(agent.id, chat.id).messages
     await runtime.moveConversation(agent.id, chat.id, { sectionId: closed.id, projectId: null })
-    assert.equal(runtime.store.modelState(chat.id, 'key'), undefined)
     assert.deepEqual(runtime.store.get(agent.id, chat.id).messages, history)
     await runtime.moveConversation(agent.id, chat.id, { sectionId: closed.id, projectId: project.id })
     await assert.rejects(runtime.moveConversation(agent.id, chat.id, { sectionId: general.id, projectId: null }), /entire Closed section Shared/)
@@ -237,23 +208,13 @@ test('project creation can link a repository immediately and invalid folders do 
   } finally { runtime.close(); await rm(directory, { recursive: true, force: true }) }
 })
 
-test('new section storage cannot leak through legacy agent tools and unsafe storage fails without publishing a section', async () => {
+test('unsafe section storage fails without publishing a section', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'granite-section-storage-'))
   const runtime = await AgentRuntime.open(directory)
   try {
     const agent = await runtime.createAgent('Private owner')
-    const section = await runtime.createSection(agent.id, 'Private', 'closed')
+    await runtime.createSection(agent.id, 'Private', 'closed')
     const root = (await runtime.registry.workspace(agent.id)).root
-    await writeFile(join(root, 'sections', section.id, 'notes', 'secret.md'), 'organization-secret')
-    await writeFile(join(root, 'notes', 'visible.md'), 'ordinary-note')
-    const modelFiles = new AgentFilesystem(root, { excludeOrganization: true })
-    assert.ok(!(await modelFiles.ls('/')).files?.some(file => file.path === '/sections/'))
-    await assert.rejects(modelFiles.readRaw(`/sections/${section.id}/notes/secret.md`), /not available/)
-    assert.deepEqual((await modelFiles.grep('organization-secret')).matches, [])
-    assert.equal((await modelFiles.grep('ordinary-note')).matches?.length, 1)
-    assert.ok(!(await modelFiles.glob('**/*.md')).files?.some(file => file.path.includes('/sections/')))
-    const chat = await runtime.createConversation(agent.id, { sectionId: section.id })
-    await assert.rejects(runtime.run('closed', agent.id, chat.id, { baseUrl: 'http://127.0.0.1:1', model: 'offline', apiKey: '' }, 'Hello', () => {}), /connect|server|fetch|model/i)
     const before = await runtime.organization(agent.id)
     const outside = join(directory, 'outside'); await mkdir(outside)
     await rename(join(root, 'sections'), join(root, 'saved-sections'))

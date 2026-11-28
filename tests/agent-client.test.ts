@@ -26,11 +26,11 @@ test('concurrent callers share initialization, ordinary requests have no lifecyc
     return child
   }, { boot: 20, shutdown: 20 })
   const first = client.call('agents:list')
-  const second = client.call('runs:list')
+  const second = client.call('list', 'agent')
   await delay(50)
   assert.equal(children.length, 1)
   const child = children[0]
-  assert.deepEqual(child.requests.map(request => request.action), ['init', 'agents:list', 'runs:list'])
+  assert.deepEqual(child.requests.map(request => request.action), ['init', 'agents:list', 'list'])
   for (const request of child.requests.slice(1)) child.emit('message', { id: request.id, result: { ok: true, value: [] } })
   assert.deepEqual(await first, { ok: true, value: [] })
   assert.deepEqual(await second, { ok: true, value: [] })

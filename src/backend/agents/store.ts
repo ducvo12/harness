@@ -5,22 +5,18 @@ import { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite'
 import type {
   AgentMessage,
   Conversation,
-  ConversationDetail,
-  RunStatus,
-  ToolActivity
+  ConversationDetail
 } from '../../shared/agent.ts'
-import type { NativeItem } from '../harness/types.ts'
 import { OrganizationStore } from './organization.ts'
 import type { ChatRetention, ConversationLocation } from '../../shared/organization.ts'
-import { RunStore } from './runs.ts'
 
 export class AgentStore {
   saver: SqliteSaver
   organization: OrganizationStore
-  runs: RunStore
 
   constructor(path: string) {
     this.saver = SqliteSaver.fromConnString(path)
+    // Existing profiles can have message triggers that call this function.
     this.saver.db.function('context_hash', { deterministic: true }, (value: unknown) => createHash('sha256').update(String(value ?? '')).digest('hex'))
     chmodSync(path, 0o600)
     this.saver.db.pragma('journal_mode = WAL')
@@ -41,9 +37,6 @@ export class AgentStore {
       .exec(`CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, title TEXT NOT NULL, updatedAt INTEGER NOT NULL, graphId TEXT NOT NULL, recover INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversationId TEXT NOT NULL, createdAt INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS message_conversation ON messages(conversationId, createdAt);`)
-    this.saver.db.exec(
-      'CREATE TABLE IF NOT EXISTS harness_state (conversationId TEXT PRIMARY KEY, modelKey TEXT NOT NULL, data TEXT NOT NULL)'
-    )
     const columns = this.saver.db.pragma('table_info(conversations)') as { name: string }[]
 
     if (!columns.some(column => column.name === 'agentId')) {
@@ -71,8 +64,7 @@ export class AgentStore {
     )
     this.organization = new OrganizationStore(this.saver.db)
 
-    // Recovery starts a new graph without discarding the previous checkpoint.
-    // Track every graph so deleting its conversation removes the entire history.
+    // Keep the ownership of legacy checkpoints for explicit conversation deletion.
     this.saver.db.exec(`
       CREATE TABLE IF NOT EXISTS conversation_threads (
         graphId TEXT PRIMARY KEY,
@@ -82,37 +74,6 @@ export class AgentStore {
       INSERT OR IGNORE INTO conversation_threads (graphId, conversationId)
         SELECT graphId, id FROM conversations;
     `)
-
-    // A process exit cannot tell us whether a pending file write completed. Keep
-    // the old checkpoint, mark the UI turn interrupted, and never replay it.
-    const rows = this.saver.db.prepare('SELECT * FROM messages').all() as {
-      id: string
-      conversationId: string
-      data: string
-    }[]
-
-    let interruptedReplies = 0
-    for (const row of rows) {
-      const message = JSON.parse(row.data) as AgentMessage
-
-      if (message.status !== 'running') {
-        continue
-      }
-
-      message.status = 'interrupted'
-      for (const question of message.questions ?? []) if (question.status === 'pending') question.status = 'interrupted'
-      interruptedReplies++
-      message.interrupted = true
-      message.tools = message.tools?.map(tool =>
-        tool.status === 'running' ? { ...tool, status: 'interrupted' } : tool
-      )
-      this.saveMessage(row.conversationId, message)
-      this.saver.db
-        .prepare('UPDATE conversations SET recover = 1 WHERE id = ?')
-        .run(row.conversationId)
-    }
-    this.runs = new RunStore(this)
-    this.runs.recover(interruptedReplies)
   }
 
   list(agentId: string): Conversation[] {
@@ -238,85 +199,8 @@ export class AgentStore {
       .run(Date.now(), conversationId)
   }
 
-  begin(agentId: string, conversationId: string, text: string, model: string, engine = 'openai', accepted?: AgentMessage[], runId?: string) {
-    const detail = this.get(agentId, conversationId)
-
-    const row = this.saver.db
-      .prepare('SELECT graphId, recover, engine FROM conversations WHERE id = ?')
-      .get(conversationId) as { graphId: string; recover: number; engine: string }
-    const recovered = Boolean(row.recover) || row.engine !== engine
-    const graphId = recovered ? randomUUID() : row.graphId
-    const message: AgentMessage = {
-      id: runId ?? randomUUID(),
-      ...(runId ? { runId } : {}),
-      role: 'assistant',
-      content: '',
-      model,
-      status: 'running',
-      tools: []
-    }
-    this.saver.db.transaction(() => {
-      if (!detail.messages.length && detail.title === 'New conversation') {
-        this.saver.db
-          .prepare('UPDATE conversations SET title = ? WHERE id = ?')
-          .run(text.slice(0, 64), conversationId)
-      }
-
-      this.saver.db
-        .prepare('UPDATE conversations SET graphId = ?, recover = 0, engine = ? WHERE id = ?')
-        .run(graphId, engine, conversationId)
-      this.saver.db
-        .prepare(
-          'INSERT OR IGNORE INTO conversation_threads (graphId, conversationId) VALUES (?, ?)'
-        )
-        .run(graphId, conversationId)
-      if (!accepted) this.saveMessage(conversationId, { id: randomUUID(), role: 'user', content: text })
-      this.saveMessage(conversationId, message)
-    })()
-
-    return {
-      message,
-      graphId,
-      recovered,
-      interrupted: Boolean(row.recover),
-      history: detail.messages.filter(message => !accepted?.some(item => item.id === message.id) &&
-        message.delivery !== 'pending' && message.delivery !== 'cancelled')
-    }
-  }
-
-  finish(id: string, message: AgentMessage, status: RunStatus) {
-    message.status = status
-    message.interrupted = status !== 'complete'
-    message.tools = message.tools?.map((tool: ToolActivity) =>
-      tool.status === 'running' ? { ...tool, status: 'interrupted' } : tool
-    )
-    this.saver.db.transaction(() => {
-      this.saveMessage(id, message)
-
-      if (status !== 'complete') {
-        this.saver.db.prepare('UPDATE conversations SET recover = 1 WHERE id = ?').run(id)
-      }
-    })()
-  }
-
   close() {
     this.saver.db.close()
-  }
-
-  modelState(conversationId: string, modelKey: string): NativeItem[] | undefined {
-    const row = this.saver.db
-      .prepare('SELECT data FROM harness_state WHERE conversationId = ? AND modelKey = ?')
-      .get(conversationId, modelKey) as { data: string } | undefined
-
-    return row ? JSON.parse(row.data) : undefined
-  }
-
-  saveModelState(conversationId: string, modelKey: string, state: NativeItem[]) {
-    this.saver.db
-      .prepare(
-        'INSERT INTO harness_state VALUES (?, ?, ?) ON CONFLICT(conversationId) DO UPDATE SET modelKey = excluded.modelKey, data = excluded.data'
-      )
-      .run(conversationId, modelKey, JSON.stringify(state))
   }
 
   renameConversation(agentId: string, id: string, title: string) {
@@ -341,9 +225,7 @@ export class AgentStore {
         )`).run(id)
       }
 
-      this.saver.db.prepare('DELETE FROM harness_state WHERE conversationId = ?').run(id)
-      this.saver.db.prepare('DELETE FROM runs WHERE conversationId = ?').run(id)
-      this.saver.db.prepare('DELETE FROM chat_sessions WHERE conversationId = ?').run(id)
+      this.deleteLegacyChatRows('?', id)
       this.saver.db.prepare('DELETE FROM messages WHERE conversationId = ?').run(id)
       this.saver.db.prepare('DELETE FROM conversation_threads WHERE conversationId = ?').run(id)
       this.saver.db.prepare('DELETE FROM conversations WHERE id = ? AND agentId = ?').run(id, agentId)
@@ -356,7 +238,6 @@ export class AgentStore {
       for (const { id } of chats) {
         this.deleteConversation(agentId, id)
       }
-      this.saver.db.prepare('DELETE FROM repository_runs WHERE projectId = ?').run(projectId)
       this.saver.db.prepare('DELETE FROM projects WHERE id = ? AND agentId = ?').run(projectId, agentId)
     })()
   }
@@ -378,17 +259,19 @@ export class AgentStore {
     })()
   }
 
+  private deleteLegacyChatRows(conversations: string, id: string) {
+    const tables = this.saver.db.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('harness_state', 'runs', 'chat_sessions')"
+    ).all() as { name: string }[]
+    for (const { name } of tables) {
+      this.saver.db.prepare(`DELETE FROM ${name} WHERE conversationId IN (${conversations})`).run(id)
+    }
+  }
+
   deleteAgent(agentId: string) {
     this.saver.db.transaction(() => {
-      for (const table of ['runs', 'chat_sessions']) {
-        this.saver.db.prepare(`DELETE FROM ${table} WHERE conversationId IN (SELECT id FROM conversations WHERE agentId = ?)`).run(agentId)
-      }
-      this.saver.db
-        .prepare(
-          'DELETE FROM harness_state WHERE conversationId IN (SELECT id FROM conversations WHERE agentId = ?)'
-        )
-        .run(agentId)
-      // The SDK creates checkpoint tables lazily, after the first model run.
+      this.deleteLegacyChatRows('SELECT id FROM conversations WHERE agentId = ?', agentId)
+      // Checkpoint tables exist only on profiles that saved checkpoints.
       const tables = this.saver.db
         .prepare(
           "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('checkpoints', 'writes')"

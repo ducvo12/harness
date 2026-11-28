@@ -1,18 +1,14 @@
 import { AgentRuntime } from './runtime.ts'
 import type { StreamDelta } from '../../shared/chat.ts'
-import { ModelAccessError } from '../harness/types.ts'
-
 import type { WorkerRequest } from '../../shared/ipc.ts'
-type Request = WorkerRequest
 
 const port = process.parentPort!
 
 let runtime: Promise<AgentRuntime> | undefined
 
-const stopped = new Set<string>()
-const unscoped = new Set(['init', 'shutdown', 'agents:list', 'agents:create', 'runs:list', 'runs:recovery', 'runs:dismissRecovery', 'stop', 'run', 'harness:answer', 'harness:approve', 'harness:rejectQuestion'])
+const unscoped = new Set(['init', 'shutdown', 'agents:list', 'agents:create', 'stop', 'run'])
 
-port.on('message', async ({ data }: { data: Request }) => {
+port.on('message', async ({ data }: { data: WorkerRequest }) => {
   const { id, action, args } = data
 
   try {
@@ -33,45 +29,11 @@ port.on('message', async ({ data }: { data: Request }) => {
       case 'init':
         value = true
         break
-      case 'setup:grants':
-        value = agent.authorization.list(...args)
-        break
-      case 'setup:revoke':
-        value = agent.authorization.revoke(...args)
-        break
-      case 'previews:list':
-        value = agent.previews.list(...args)
-        break
-      case 'previews:stop':
-        value = await agent.previews.stop(...args)
-        break
-      case 'previews:restart':
-        value = await agent.restartPreview(...args)
-        break
-      case 'repositories:reports':
-        value = agent.repositories.reports(...args)
-        break
-      case 'repositories:review':
-        value = await agent.repositories.review(...args)
-        break
       case 'organization:createRepository':
         value = await agent.createRepository(...args)
         break
-      case 'runs:list':
-        value = agent.listRuns()
-        break
-      case 'runs:recovery':
-        value = agent.recovery()
-        break
-      case 'runs:dismissRecovery':
-        agent.previews.dismissRecovery()
-        value = agent.store.runs.dismissRecovery()
-        break
-      case 'runs:cancelPending':
-        value = agent.cancelPending(...args)
-        break
       case 'shutdown':
-        await agent.stopAll()
+        agent.close()
         value = true
         break
       case 'agents:list':
@@ -85,35 +47,6 @@ port.on('message', async ({ data }: { data: Request }) => {
         break
       case 'agents:saveIdentity':
         value = await agent.saveIdentity(...args)
-        break
-      case 'context:read':
-        await agent.context.sync(args[0])
-        value = { ...agent.context.get(...args),
-          ...(args[2].endsWith(':/memory.md') ? { items: agent.context.memoryItems(args[0]) } : {}) }
-        break
-      case 'harness:get':
-        value = await agent.settings(...args)
-        break
-      case 'harness:save':
-        value = await agent.saveSettings(...args)
-        break
-      case 'harness:skills':
-        value = await agent.skills(...args)
-        break
-      case 'harness:saveSkill':
-        value = await agent.saveSkill(...args)
-        break
-      case 'harness:importSkill':
-        value = await agent.importSkill(...args)
-        break
-      case 'harness:answer':
-        value = agent.answerQuestion(...args)
-        break
-      case 'harness:rejectQuestion':
-        value = agent.rejectQuestion(...args)
-        break
-      case 'harness:approve':
-        agent.approvals.answer(...args)
         break
       case 'list':
         await agent.registry.get(args[0])
@@ -186,33 +119,13 @@ port.on('message', async ({ data }: { data: Request }) => {
         value = await agent.renameNote(...args)
         break
       case 'stop':
-        stopped.add(args[0])
-        agent.stop(...args)
-        if (stopped.size > 100) {
-          stopped.delete(stopped.values().next().value!)
-        }
         break
-      case 'run':
-        if (stopped.delete(args[0])) {
-          value = { stopped: true }
-        } else {
-          try {
-            value = await agent.run(
-              args[0],
-              args[1],
-              args[2],
-              args[3],
-              args[4],
-              (delta: StreamDelta) => port.postMessage({ delta }),
-              args[5],
-              args[6],
-              args[7]
-            )
-          } finally {
-            stopped.delete(args[0])
-          }
-        }
+      case 'run': {
+        const [requestId, agentId, conversationId, , text, intent, messageId, images] = args
+        value = agent.run(requestId, agentId, conversationId, text,
+          (delta: StreamDelta) => port.postMessage({ delta }), intent, messageId, images)
         break
+      }
       default:
         throw new Error('Unknown agent request.')
     }
@@ -220,9 +133,7 @@ port.on('message', async ({ data }: { data: Request }) => {
     port.postMessage({ id, result: { ok: true, value } })
   } catch (error) {
     const fileError = action === 'read' ? (error as NodeJS.ErrnoException)?.code : undefined
-    let code
-    if (error instanceof ModelAccessError) code = 'model_access'
-    else if (fileError === 'ENOENT' || fileError === 'ENOTDIR') code = 'not_found'
+    const code = fileError === 'ENOENT' || fileError === 'ENOTDIR' ? 'not_found' : undefined
     port.postMessage({
       id,
       result: { ok: false, error: error instanceof Error ? error.message : 'Agent request failed.', ...(code && { code }) }

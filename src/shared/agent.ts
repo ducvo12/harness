@@ -1,5 +1,5 @@
 import type { MessageImage } from './message-images'
-import type { ContextUsage, Message } from './chat'
+import type { Message } from './chat'
 
 export interface AgentDeletionResult {
   cleanupPending: boolean
@@ -25,16 +25,9 @@ export interface ToolActivity {
 
 export interface AgentMessage extends Message {
   images?: MessageImage[]
-  sources?: import('./context').ContextReference[]
-  contextStatus?: import('./context').ContextStatus
   runId?: string
-  questionId?: string
-  questions?: { id: string; questions: import('./run').UserQuestion['questions']; status: 'pending' | 'answered' | 'rejected' | 'withdrawn' | 'interrupted'; answers?: string[] }[]
   delivery?: 'pending' | 'processed' | 'cancelled'
-  contextUsage?: ContextUsage
   responseDurationMs?: number
-  connectionId?: string
-  effort?: string
   id: string
   status?: RunStatus
   tools?: ToolActivity[]

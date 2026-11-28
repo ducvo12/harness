@@ -1,8 +1,9 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { lstat, mkdir, readFile, writeFile, rename, link, unlink } from 'node:fs/promises'
-import { AgentFilesystem } from '../workspace/filesystem.ts'
-import { revision } from './store.ts'
+import { AgentFilesystem } from './filesystem.ts'
+
+export const revision = (value: string) => createHash('sha256').update(value).digest('hex')
 
 const locks = new Map<string, Promise<unknown>>()
 
@@ -14,7 +15,7 @@ export async function locked<T>(key: string, action: () => Promise<T>): Promise<
   finally { if (locks.get(key) === next) locks.delete(key) }
 }
 
-export async function textFile(root: string, path: string): Promise<string | null> {
+async function textFile(root: string, path: string): Promise<string | null> {
   const fs = new AgentFilesystem(root)
   await fs.check(path)
   try {
@@ -30,10 +31,9 @@ export async function textFile(root: string, path: string): Promise<string | nul
   }
 }
 
-export async function publishText(root: string, path: string, content: string, expected: string | null, signal?: AbortSignal) {
+export async function publishText(root: string, path: string, content: string, expected: string | null) {
   if (Buffer.byteLength(content) > 1_000_000) throw new Error('Context file exceeds 1 MB; narrow the update.')
   const check = async () => {
-    signal?.throwIfAborted()
     const current = await textFile(root, path)
     if (expected === null && current !== null) throw new Error('File already exists. Read its current revision before replacing it.')
     if ((current === null ? null : revision(current)) !== expected) throw new Error('Saved content changed. Read the current revision and propose a fresh update.')

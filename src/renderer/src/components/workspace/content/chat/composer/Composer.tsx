@@ -1,21 +1,12 @@
 import { useRef } from 'react'
-import type { Agent, AgentMessage } from '../../../../../../../shared/agent'
-import type { SavedConnection } from '../../../../../../../shared/chat'
+import type { Agent } from '../../../../../../../shared/agent'
 import { isLiveRun, type RunSnapshot } from '../../../../../../../shared/run'
 import { attachmentAccept, type ChatAttachment } from '../attachments'
 import { runLabel } from '../run/RunControls'
-import ChatModelPicker from './ChatModelPicker'
-import ContextIndicator from './ContextIndicator'
-import { latestContextResponse } from './context-display'
-import type { ModelSelection } from './useConnectionModel'
 import type { useAttachmentPicker } from './useAttachmentPicker'
 
 interface ComposerProps {
   agent: Agent | undefined
-  connections: SavedConnection[]
-  connection: SavedConnection | undefined
-  modelSelection: ModelSelection
-  messages: AgentMessage[]
   draft: string
   attachments: ChatAttachment[]
   attachmentPicker: ReturnType<typeof useAttachmentPicker>
@@ -23,19 +14,15 @@ interface ComposerProps {
   loaded: boolean
   submitting: boolean
   run?: RunSnapshot
-  onSelectConnection: (id: string) => void
-  onOpenSettings: () => void
   onDraftChange: (draft: string) => void
   onSend: () => Promise<void>
   onStop: () => Promise<void>
 }
 
 export default function Composer({
-  agent, connections, connection, modelSelection, messages, draft, attachments, attachmentPicker,
-  loaded, submitting, run,
-  onSelectConnection, onOpenSettings, onDraftChange, onAttachmentsChange, onSend, onStop
+  agent, draft, attachments, attachmentPicker, onAttachmentsChange,
+  loaded, submitting, run, onDraftChange, onSend, onStop
 }: ComposerProps) {
-  const contextResponse = latestContextResponse(messages, modelSelection.model)
   const fileInput = useRef<HTMLInputElement>(null)
   const attachmentDisabled = !agent || !loaded || submitting || attachmentPicker.reading
   const busy = Boolean(run && isLiveRun(run))
@@ -129,33 +116,6 @@ export default function Composer({
         </span>
 
         <div className="composer-actions">
-          <ContextIndicator
-            status={run?.context ?? contextResponse?.contextStatus}
-            usage={contextResponse?.contextUsage}
-            loading={!loaded || modelSelection.contextLoading}
-            hasResponse={Boolean(contextResponse)}
-            limit={modelSelection.contextWindow}
-            maxOutput={modelSelection.maxOutputTokens}
-          />
-          {connections.length ? (
-            <ChatModelPicker
-              connections={connections}
-              connection={connection}
-              selection={modelSelection}
-              disabled={busy || !loaded}
-              onSelectConnection={onSelectConnection}
-            />
-          ) : (
-            <button
-              type="button"
-              className="model-connect quiet-button"
-              disabled={busy || !loaded}
-              onClick={onOpenSettings}
-            >
-              Connect model
-            </button>
-          )}
-
           {busy && (
             <button
               type="button"

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentRuntime } from '../src/backend/agents/runtime.ts'
 import { unlinkSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import type { AgentMessage, RunStatus } from '../src/shared/agent.ts'
 
 function rowCounts(runtime: AgentRuntime) {
   const tables = runtime.store.saver.db
@@ -38,6 +40,22 @@ async function saveCheckpoint(runtime: AgentRuntime, graphId: string, id: string
   await runtime.store.saver.putWrites(config, [['saved', 'offline test']], 'test-task')
 }
 
+function saveTurn(runtime: AgentRuntime, agentId: string, conversationId: string, content: string, status: RunStatus) {
+  const chat = runtime.store.get(agentId, conversationId)
+  runtime.store.saveUserMessage(chat, { id: randomUUID(), role: 'user', content })
+  const message: AgentMessage = { id: randomUUID(), role: 'assistant', content: '', model: 'offline', status }
+  runtime.store.saveMessage(conversationId, message)
+}
+
+function addCheckpointThread(runtime: AgentRuntime, conversationId: string, graphId: string) {
+  runtime.store.saver.db.prepare('INSERT INTO conversation_threads VALUES (?, ?)').run(graphId, conversationId)
+}
+
+function saveLegacyState(runtime: AgentRuntime, conversationId: string) {
+  runtime.store.saver.db.exec('CREATE TABLE harness_state (conversationId TEXT PRIMARY KEY, modelKey TEXT NOT NULL, data TEXT NOT NULL)')
+  runtime.store.saver.db.prepare('INSERT INTO harness_state VALUES (?, ?, ?)').run(conversationId, 'offline', JSON.stringify([{ role: 'user', content: 'History' }]))
+}
+
 test('empty → create → delete leaves no agent files or database rows, including recovery checkpoints', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'granite-agent-deletion-'))
   let runtime = await AgentRuntime.open(directory)
@@ -56,18 +74,14 @@ test('empty → create → delete leaves no agent files or database rows, includ
 
     // Seed persisted history directly. No model connection or chat is needed.
     const chat = runtime.store.create(agent.id)
-    const first = runtime.store.begin(agent.id, chat.id, 'Saved input', 'offline')
-    await saveCheckpoint(runtime, first.graphId, 'first-checkpoint')
-    runtime.store.finish(chat.id, first.message, 'stopped')
+    saveTurn(runtime, agent.id, chat.id, 'Saved input', 'stopped')
+    addCheckpointThread(runtime, chat.id, 'first-graph')
+    await saveCheckpoint(runtime, 'first-graph', 'first-checkpoint')
 
-    const recovered = runtime.store.begin(agent.id, chat.id, 'Recovered input', 'offline')
-    assert.notEqual(recovered.graphId, first.graphId)
-    await saveCheckpoint(runtime, recovered.graphId, 'recovered-checkpoint')
-    runtime.store.finish(chat.id, recovered.message, 'complete')
-    runtime.store.create(agent.id)
-    runtime.store.saveModelState(runtime.store.list(agent.id)[0].id, 'test', [
-      { role: 'user', content: 'retained native state' }
-    ])
+    saveTurn(runtime, agent.id, chat.id, 'Recovered input', 'complete')
+    addCheckpointThread(runtime, chat.id, 'recovered-graph')
+    await saveCheckpoint(runtime, 'recovered-graph', 'recovered-checkpoint')
+    saveLegacyState(runtime, runtime.store.create(agent.id).id)
     const populated = rowCounts(runtime)
     for (const table of ['conversations', 'messages', 'conversation_threads', 'harness_state', 'sections', 'projects', 'checkpoints', 'writes']) assert.ok(populated[table] > 0, table)
 
@@ -94,7 +108,7 @@ test('empty → create → delete leaves no agent files or database rows, includ
   }
 })
 
-test('deletion preserves other agents and rejects unsafe paths, active runs, and concurrent changes', async () => {
+test('deletion preserves other agents and rejects unsafe paths and concurrent changes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'granite-agent-isolation-'))
   const runtime = await AgentRuntime.open(directory)
 
@@ -102,9 +116,9 @@ test('deletion preserves other agents and rejects unsafe paths, active runs, and
     const target = await runtime.createAgent('Delete me')
     const survivor = await runtime.createAgent('Keep me')
     const chat = runtime.store.create(survivor.id)
-    const turn = runtime.store.begin(survivor.id, chat.id, 'Keep this history', 'offline')
-    await saveCheckpoint(runtime, turn.graphId, 'surviving-checkpoint')
-    runtime.store.finish(chat.id, turn.message, 'complete')
+    saveTurn(runtime, survivor.id, chat.id, 'Keep this history', 'complete')
+    addCheckpointThread(runtime, chat.id, 'surviving-graph')
+    await saveCheckpoint(runtime, 'surviving-graph', 'surviving-checkpoint')
     runtime.store.create(target.id)
 
     await assert.rejects(runtime.deleteAgent('../outside'), /Invalid agent/)
@@ -129,7 +143,7 @@ test('deletion preserves other agents and rejects unsafe paths, active runs, and
     assert.deepEqual(await runtime.registry.list(), [survivor])
     assert.equal(runtime.store.list(survivor.id).length, 1)
     assert.equal(runtime.store.get(survivor.id, chat.id).messages.length, 2)
-    assert.ok(await runtime.store.saver.getTuple({ configurable: { thread_id: turn.graphId } }))
+    assert.ok(await runtime.store.saver.getTuple({ configurable: { thread_id: 'surviving-graph' } }))
     await access(join(directory, 'agents', survivor.id, 'identity.md'))
     assert.deepEqual(runtime.store.list(target.id), [])
   } finally {
@@ -200,11 +214,11 @@ test('committed partial purge remains deleted and startup retries cleanup', asyn
     assert.deepEqual(await runtime.deleteAgent(agent.id), { cleanupPending: true })
     assert.deepEqual(await runtime.registry.list(), [])
     assert.equal(runtime.store.list(agent.id).length, 0)
-    assert.match(runtime.recovery().agentDeletions![0].message, /cleanup pending/)
+    assert.match(runtime.deletions.issues[0].message, /cleanup pending/)
     runtime.close()
     runtime = await AgentRuntime.open(directory)
     assert.deepEqual(await runtime.registry.list(), [])
-    assert.equal(runtime.recovery().agentDeletions, undefined)
+    assert.deepEqual(runtime.deletions.issues, [])
     await assert.rejects(access(join(directory, 'agent-deletions', agent.id)), { code: 'ENOENT' })
     assert.ok(Object.values(rowCounts(runtime)).every(count => count === 0))
     assert.equal(await readFile(join(external, 'keep.txt'), 'utf8'), 'External repository')
@@ -245,7 +259,7 @@ test('a live folder cannot resurrect an agent whose deletion already committed',
     runtime = await AgentRuntime.open(directory)
     assert.deepEqual(await runtime.registry.list(), [])
     await access(join(directory, 'agents', agent.id, 'identity.md'))
-    assert.equal(runtime.recovery().agentDeletions![0].agentId, agent.id)
+    assert.equal(runtime.deletions.issues[0].agentId, agent.id)
   } finally { runtime.close(); await rm(directory, { recursive: true, force: true }) }
 })
 
@@ -267,7 +281,7 @@ test('recovery preserves conflicting folders and isolates only the affected agen
     await runtime.saveMarkdown(other.id, '/notes/works.md', 'Other data', null)
     assert.equal(await readFile(join(directory, 'agents', agent.id, 'preserve.txt'), 'utf8'), 'Live data')
     await access(join(staged, 'identity.md'))
-    assert.equal(runtime.recovery().agentDeletions![0].agentId, agent.id)
+    assert.equal(runtime.deletions.issues[0].agentId, agent.id)
   } finally { runtime.close(); await rm(directory, { recursive: true, force: true }) }
 })
 
@@ -279,13 +293,14 @@ test('chat deletion removes all recovered history and preserves other chats and 
     const other = await runtime.createAgent('Other owner')
     const chat = await runtime.createConversation(agent.id)
     const survivor = await runtime.createConversation(agent.id)
-    const turn = runtime.store.begin(agent.id, chat.id, 'Delete this', 'offline')
-    await saveCheckpoint(runtime, turn.graphId, 'original')
-    runtime.store.finish(chat.id, turn.message, 'stopped')
-    const recovered = runtime.store.begin(agent.id, chat.id, 'Retry', 'offline')
-    await saveCheckpoint(runtime, recovered.graphId, 'recovered')
-    runtime.store.finish(chat.id, recovered.message, 'complete')
-    runtime.store.saveModelState(chat.id, 'offline', [{ role: 'user', content: 'History' }])
+    saveTurn(runtime, agent.id, chat.id, 'Delete this', 'stopped')
+    const original = runtime.store.saver.db.prepare('SELECT graphId FROM conversation_threads WHERE conversationId = ?')
+      .get(chat.id) as { graphId: string }
+    await saveCheckpoint(runtime, original.graphId, 'original')
+    saveTurn(runtime, agent.id, chat.id, 'Retry', 'complete')
+    addCheckpointThread(runtime, chat.id, 'recovered-graph')
+    await saveCheckpoint(runtime, 'recovered-graph', 'recovered')
+    saveLegacyState(runtime, chat.id)
 
     await assert.rejects(runtime.deleteConversation(other.id, chat.id), /Conversation not found/)
 
@@ -300,8 +315,8 @@ test('chat deletion removes all recovered history and preserves other chats and 
     const { messages: _messages, ...survivingMetadata } = survivor
     assert.deepEqual(runtime.store.list(agent.id), [survivingMetadata])
     assert.throws(() => runtime.store.get(agent.id, chat.id), /Conversation not found/)
-    assert.equal(runtime.store.modelState(chat.id, 'offline'), undefined)
-    for (const graphId of [turn.graphId, recovered.graphId]) {
+    assert.equal(runtime.store.saver.db.prepare('SELECT data FROM harness_state WHERE conversationId = ?').get(chat.id), undefined)
+    for (const graphId of [original.graphId, 'recovered-graph']) {
       assert.equal(await runtime.store.saver.getTuple({ configurable: { thread_id: graphId } }), undefined)
     }
     for (const table of ['messages', 'conversation_threads', 'writes']) {
@@ -316,15 +331,14 @@ test('chat deletion removes all recovered history and preserves other chats and 
   }
 })
 
-test('chat renaming persists, validates names, and respects ownership and active operations', async () => {
+test('chat renaming persists, validates names, and respects ownership', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'granite-chat-rename-'))
   let runtime = await AgentRuntime.open(directory)
   try {
     const agent = await runtime.createAgent('Owner')
     const other = await runtime.createAgent('Other')
     const chat = await runtime.createConversation(agent.id)
-    const turn = runtime.store.begin(agent.id, chat.id, 'Original title', 'offline')
-    runtime.store.finish(chat.id, turn.message, 'complete')
+    saveTurn(runtime, agent.id, chat.id, 'Original title', 'complete')
     const original = runtime.store.get(agent.id, chat.id)
     await assert.rejects(runtime.renameConversation(other.id, chat.id, 'Wrong owner'), /Conversation not found/)
     for (const title of ['', '   ', 'x'.repeat(201)]) {
@@ -352,8 +366,7 @@ test('deleteProject purges project chats and internal folder, but strictly prese
     const project = await runtime.createProject(agent.id, section.id, 'My Project', externalRepo)
 
     const chat = await runtime.createConversation(agent.id, { sectionId: section.id, projectId: project.id })
-    const turn = runtime.store.begin(agent.id, chat.id, 'Hello in project', 'offline')
-    runtime.store.finish(chat.id, turn.message, 'complete')
+    saveTurn(runtime, agent.id, chat.id, 'Hello in project', 'complete')
 
     assert.equal(runtime.store.list(agent.id).length, 1)
     const orgBefore = await runtime.organization(agent.id)

@@ -5,8 +5,7 @@ import { defaultIdentity, type Agent } from '../../shared/agent.ts'
 import { isWorkspaceMarkdown } from '../../shared/workspace-markdown.ts'
 import { AgentFilesystem } from '../workspace/filesystem.ts'
 import { createWorkspace, workspaceText } from '../workspace/workspace.ts'
-import { locked, publishText } from '../context/files.ts'
-import { revision } from '../context/store.ts'
+import { locked, publishText, revision } from '../workspace/files.ts'
 
 export const validAgentId = /^[a-z][a-z0-9-]{0,63}$/
 

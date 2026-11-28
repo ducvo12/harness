@@ -75,7 +75,7 @@ test('renaming notes preserves content, follows nested folders and persists with
   } finally { runtime.close(); await rm(directory, { recursive: true, force: true }) }
 })
 
-test('note renaming rejects protected files, unsafe names, links, folders and concurrent runs', async () => {
+test('note renaming rejects protected files, unsafe names, links and folders', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'granite-note-rename-boundaries-'))
   const runtime = await AgentRuntime.open(directory)
   try {
@@ -97,7 +97,7 @@ test('note renaming rejects protected files, unsafe names, links, folders and co
   } finally { runtime.close(); await rm(directory, { recursive: true, force: true }) }
 })
 
-test('user editor rejects unsafe/configuration paths, stale external edits and writes during runs', async () => {
+test('user editor rejects unsafe/configuration paths, and stale external edits', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'granite-user-file-boundaries-'))
   const runtime = await AgentRuntime.open(directory)
   try {

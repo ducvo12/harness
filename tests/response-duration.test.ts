@@ -11,10 +11,11 @@ test('response duration persists in SQLite, preserves message content and orderi
   const store = new AgentStore(path)
   try {
     const conversation = store.create('atlas')
-    const { message } = store.begin('atlas', conversation.id, 'Question', 'model')
+    store.saveUserMessage(conversation, { id: 'question', role: 'user', content: 'Question' })
+    const message = { id: 'answer', role: 'assistant' as const, content: '' }
+    store.saveMessage(conversation.id, { ...message, status: 'running' })
     assert.throws(() => store.saveResponseDuration('atlas', conversation.id, message.id, 1234), /Completed response/)
-    message.content = 'Answer'
-    store.finish(conversation.id, message, 'complete')
+    store.saveMessage(conversation.id, { ...message, content: 'Answer', status: 'complete' })
     const before = store.get('atlas', conversation.id)
     assert.equal(before.messages[1].responseDurationMs, undefined)
     for (const invalid of [-1, NaN, Infinity, 0.5]) {

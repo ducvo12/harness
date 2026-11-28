@@ -1,19 +1,15 @@
 import { useId, useRef, useState } from 'react'
 import type { AgentMessage } from '../../../../../../../shared/agent'
-import type { RunSnapshot } from '../../../../../../../shared/run'
 import AttachedFiles from './AttachedFiles'
-import RepositoryActivity from './RepositoryActivity'
 
 interface ActivityPanelProps {
   agentId?: string
   conversationId?: string
   loaded: boolean
   messages: AgentMessage[]
-  run?: RunSnapshot
-  onStop: () => Promise<void>
 }
 
-export default function ActivityPanel({ agentId, conversationId, loaded, messages, run, onStop }: ActivityPanelProps) {
+export default function ActivityPanel({ agentId, conversationId, loaded, messages }: ActivityPanelProps) {
   const [open, setOpen] = useState(false)
   const panelId = useId()
   const toggle = useRef<HTMLButtonElement>(null)
@@ -34,10 +30,7 @@ export default function ActivityPanel({ agentId, conversationId, loaded, message
       </button>
 
       <aside id={panelId} className="workspace-activity-panel" aria-label="Chat activity">
-        <RepositoryActivity key={JSON.stringify([agentId, conversationId])} agentId={agentId}
-          conversationId={conversationId} run={run} onStop={onStop}>
-          <AttachedFiles messages={messages} />
-        </RepositoryActivity>
+        <AttachedFiles key={JSON.stringify([agentId, conversationId])} messages={messages} />
       </aside>
     </div>
   )

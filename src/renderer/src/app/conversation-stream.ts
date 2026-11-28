@@ -13,7 +13,6 @@ export function applyStreamDelta(messages: AgentMessage[], delta: StreamDelta): 
     const tools = delta.tool
       ? [...(message.tools ?? []).filter(tool => tool.id !== delta.tool!.id), delta.tool]
       : message.tools
-    return { ...message, content: message.content + delta.text, tools,
-      ...(delta.contextUsage ? { contextUsage: delta.contextUsage } : {}) }
+    return { ...message, content: message.content + delta.text, tools }
   })
 }
