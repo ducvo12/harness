@@ -20,14 +20,31 @@ test('workspace viewing rejects traversal and links', async () => {
     await symlink(dir, join(workspace.root, 'escape'))
     await symlink(join(workspace.root, 'identity.md'), join(workspace.root, 'alias.md'))
 
-    for (const path of ['/../outside.md', '/escape/outside.md', '/alias.md']) {
-      await assert.rejects(atlas.read('atlas', path))
+    await assert.rejects(atlas.read('atlas', '/../outside.md'), /inside this agent’s workspace/)
+    for (const path of ['/escape/outside.md', '/alias.md']) {
+      await assert.rejects(atlas.read('atlas', path), /Symbolic links/)
     }
 
     assert.ok(!(await atlas.entries('atlas', '/')).some(file => /escape|alias/.test(file.path)))
   } finally {
     atlas.close()
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('workspace viewing refuses files over the byte limit', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'granite-workspace-size-'))
+  const runtime = await AgentRuntime.open(directory)
+
+  try {
+    const agent = await runtime.createAgent('Reader')
+    const workspace = await runtime.registry.workspace(agent.id)
+    await writeFile(join(workspace.root, 'notes', 'oversized.md'), 'x'.repeat(1_000_001))
+
+    await assert.rejects(runtime.read(agent.id, '/notes/oversized.md'), /1 MB workspace viewer limit/)
+  } finally {
+    runtime.close()
+    await rm(directory, { recursive: true, force: true })
   }
 })
 
@@ -78,6 +95,7 @@ test('a disconnected run saves the accepted message and an assistant error acros
       /already been accepted/)
 
     const saved = runtime.store.get(agent.id, chat.id)
+    assert.equal(saved.messages[0].delivery, 'processed')
     assert.deepEqual(saved.messages.map(({ role, content, status, error }) => ({ role, content, status, error })), [
       { role: 'user', content: 'Keep this message', status: undefined, error: undefined },
       { role: 'assistant', content: '', status: 'error', error: 'No agent connected yet.' }
@@ -92,6 +110,28 @@ test('a disconnected run saves the accepted message and an assistant error acros
     runtime = await AgentRuntime.open(directory)
     assert.deepEqual(runtime.store.get(agent.id, chat.id).messages, saved.messages)
     assert.deepEqual(runtime.store.saver.db.prepare('SELECT data FROM runs').all(), [{ data: legacyRun }])
+  } finally {
+    runtime.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('disconnected direct sends and explicit pending restarts settle their input', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'granite-disconnected-input-'))
+  const runtime = await AgentRuntime.open(directory)
+
+  try {
+    const agent = await runtime.createAgent('Writer')
+    const chat = await runtime.createConversation(agent.id)
+    const error = { message: 'No agent connected yet.' }
+
+    assert.throws(() => runtime.run('direct', agent.id, chat.id, 'Direct send', () => {}), error)
+    assert.equal(runtime.store.get(agent.id, chat.id).messages[0].delivery, 'processed')
+
+    await runtime.acceptMessage(agent.id, chat.id, 'pending-message', 'Accepted before a restart')
+    assert.throws(() => runtime.run('restart', agent.id, chat.id, '', () => {}, 'pending'), error)
+    const pendingMessage = runtime.store.get(agent.id, chat.id).messages.find(message => message.id === 'pending-message')
+    assert.equal(pendingMessage?.delivery, 'processed')
   } finally {
     runtime.close()
     await rm(directory, { recursive: true, force: true })

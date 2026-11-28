@@ -207,6 +207,7 @@ async function verifyDrafts(fresh, agentId) {
   await click('Send message')
   await wait(() => evaluate('document.querySelector(".saved-transcript")?.textContent.includes("Outline saved on quit")'), 'outgoing message appears without a provider')
   await wait(() => evaluate('document.querySelector(".saved-message-status")?.textContent === "No agent connected yet."'), 'the assistant error appears after acceptance')
+  assert.equal(await evaluate('Boolean(document.querySelector(".run-status-prompt"))'), false)
   await wait(() => evaluate(`[...document.querySelectorAll('.workspace-chat-activity details')].some(item =>
     item.querySelector('summary').textContent.includes('notes.txt') && item.textContent.includes('Roadmap notes')
   )`), 'sent attachment appears in the same activity box')
@@ -222,7 +223,7 @@ async function verifyDrafts(fresh, agentId) {
   assert.deepEqual(pasted, { name: 'clipboard.png', dataUrl: sampleImage })
   assert.equal(photo.name, 'photo.heic')
   assert.match(photo.dataUrl, /^data:image\/jpeg;base64,\/9j\//)
-  assert.equal(saved.value.messages[0].delivery, 'pending')
+  assert.equal(saved.value.messages[0].delivery, 'processed')
 
   await fill(input, 'Another draft', 'textarea')
   await closeChatTab()
@@ -742,6 +743,7 @@ try {
     await closeTab(baselineTab)
     await wait(async () => !await tabPresent(baselineTab), 'baseline chat closes before reopening')
     await click(baselineTitle)
+    await wait(() => evaluate(`Boolean(${activityFor(baselineTitle)})`), 'reopened chat activity is ready')
     const reopenedTab = await evaluate(`${activityFor(baselineTitle)}.closest('.pane').querySelector('[role=tab][aria-selected=true]').id`)
     const reopenedComposer = `[aria-labelledby="${reopenedTab}"] .composer`
     await wait(() => evaluate(`document.querySelector(${JSON.stringify(reopenedComposer + ' img')})?.naturalWidth === 1`), 'image thumbnail is restored when reopening the chat')

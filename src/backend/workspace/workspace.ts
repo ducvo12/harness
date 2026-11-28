@@ -112,6 +112,7 @@ export async function workspaceText(backend: AgentFilesystem, path: string) {
 
   const file = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
   try {
+    if ((await file.stat()).size > 1_000_000) throw new Error('This file exceeds the 1 MB workspace viewer limit.')
     const content = await file.readFile('utf8')
     if (content.length > 100_000) throw new Error('This file is too large for the workspace viewer.')
     return content

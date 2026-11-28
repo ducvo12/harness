@@ -391,13 +391,16 @@ export class AgentRuntime {
     if (intent === 'message' && (!text.trim() && !images?.length || text.length > messageTextLimit)) {
       throw new Error('Invalid or oversized message.')
     }
-    if (intent === 'accepted' && !chat.messages.some(message =>
-      message.id === messageId && message.role === 'user' && message.delivery === 'pending' && !message.runId
-    )) {
-      throw new Error('This message is no longer waiting for a reply.')
-    }
-    if (intent === 'pending' && !chat.messages.some(message => message.delivery === 'pending')) {
-      throw new Error('There are no pending messages to run.')
+    let inputs: typeof chat.messages = []
+    if (intent === 'accepted') {
+      const accepted = chat.messages.find(message =>
+        message.id === messageId && message.role === 'user' && message.delivery === 'pending' && !message.runId
+      )
+      if (!accepted) throw new Error('This message is no longer waiting for a reply.')
+      inputs = [accepted]
+    } else if (intent === 'pending') {
+      inputs = chat.messages.filter(message => message.delivery === 'pending')
+      if (!inputs.length) throw new Error('There are no pending messages to run.')
     }
     if (intent === 'continue' && ![...chat.messages].reverse().find(message => message.role === 'assistant')?.interrupted) {
       throw new Error('There is no interrupted reply to continue.')
@@ -407,13 +410,16 @@ export class AgentRuntime {
     const now = Date.now()
     const run: RunSnapshot = {
       id: requestId, agentId, conversationId, phase: 'error', model: '',
-      createdAt: now, startedAt: null, endedAt: now, messageIds: messageId ? [messageId] : [], error
+      createdAt: now, startedAt: null, endedAt: now, messageIds: inputs.map(message => message.id), error
     }
     this.store.saver.db.transaction(() => {
       if (intent === 'message') {
         const id = randomUUID()
-        this.store.saveUserMessage(chat, { id, role: 'user', content: text.trim(), images, delivery: 'pending' })
+        this.store.saveUserMessage(chat, { id, role: 'user', content: text.trim(), images, delivery: 'processed' })
         run.messageIds.push(id)
+      }
+      for (const message of inputs) {
+        this.store.saveMessage(conversationId, { ...message, delivery: 'processed' })
       }
       this.store.saveMessage(conversationId, { id: requestId, runId: requestId, role: 'assistant', content: '', status: 'error', error })
     })()
