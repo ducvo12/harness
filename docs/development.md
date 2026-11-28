@@ -1,8 +1,6 @@
-# Paused, check agent branch
-
 # Granite desktop development
 
-> Current development guide, reviewed November 18, 2026. [Harness behavior](harness.md) describes delivered features; [the planning vault](<vault/Start Here.md>) separates remaining work and verification.
+> Development guide, reviewed November 18, 2026. Sections about the harness describe the old backend, which this branch is replacing; see [the orchestrator plan](../ORCHESTRATOR_PLAN.md).
 
 ## Run and package
 
@@ -215,13 +213,13 @@ is not an atomic compare-and-swap against arbitrary other filesystem writers.
 
 ## Connections and execution
 
-Open Settings → Connections to add independent ChatGPT sign-in, a Responses API connection, or a Chat Completions local/compatible endpoint. See [the harness guide](harness.md) for details. A chat binds its model/provider after use; start a new chat for another model rather than assuming mid-session migration.
+Open Settings → Connections to add independent ChatGPT sign-in, a Responses API connection, or a Chat Completions local/compatible endpoint. A chat binds its model/provider after use; start a new chat for another model rather than assuming mid-session migration.
 
 For LM Studio on another device, use that device's reachable server address (for example `http://192.168.1.50:1234/v1`); localhost refers to Granite's machine. The network/firewall must permit access. API keys use Electron safeStorage and are not sent back to the renderer; Linux plaintext fallback is rejected. Endpoint changes with saved keys require explicit key handling. Account sign-in belongs to Granite, not Codex.
 
-There are **no whole-run time/step/tool-count caps** and no fixed terminal deadline. `src/backend/context/` owns scoped source indexing, provenance, file reconciliation, request token budgets and revision-aware cache reuse. The loop counts schemas and compacts older valid history before the configured model window fills. Full transcripts remain saved. See [the harness guide](harness.md) and [Pass 4 verification](<vault/archive/v0.1/Verification/Pass 4 Implementation & Testing.md>).
+There are **no whole-run time/step/tool-count caps** and no fixed terminal deadline. `src/backend/context/` owns scoped source indexing, provenance, file reconciliation, request token budgets and revision-aware cache reuse. The loop counts schemas and compacts older valid history before the configured model window fills. Full transcripts remain saved.
 
-Repository commands, interactive sessions and previews currently require macOS confinement. Ordinary sessions/cache end with the run; only a verified ready managed preview may remain afterward without occupying model/project capacity. Previews use isolated snapshots, require refresh for newer code and stop on owning Stop/deletion/app closure. Commands support safe contained relative installer links, bounded download authorization and guarded publication. Full details: [harness guide](harness.md).
+Repository commands, interactive sessions and previews currently require macOS confinement. Ordinary sessions/cache end with the run; only a verified ready managed preview may remain afterward without occupying model/project capacity. Previews use isolated snapshots, require refresh for newer code and stop on owning Stop/deletion/app closure. Commands support safe contained relative installer links, bounded download authorization and guarded publication.
 
 Messages accepted after final cleanup begins queue a successor run in the same
 chat, waiting for the predecessor to settle. Stop during settlement cannot be
@@ -250,7 +248,7 @@ separate ignore-aware, regex-capable, paginated contract.
 
 ## Verification
 
-Use disposable profiles, repositories and local simulated providers for deterministic/destructive checks. Never seed synthetic chats or framework scaffolds into the user's normal data/codebase. A mock verifies Granite's plumbing, not real-model competence. Check broad follow-ups in [Tests to Run Later](<vault/Tests to Run Later.md>) and recorded results in [the vault index](<vault/Start Here.md>).
+Use disposable profiles, repositories and local simulated providers for deterministic/destructive checks. Never seed synthetic chats or framework scaffolds into the user's normal data/codebase. A mock verifies Granite's plumbing, not real-model competence.
 
 Run `npm run lint`, `npm run typecheck`, and `npm run typecheck:tests` before
 completion. Run relevant tests during development, the full `npm test` for
